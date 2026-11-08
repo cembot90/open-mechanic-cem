@@ -9,6 +9,26 @@ Die Software ist **nur lesend**: sie löscht keine Fehlercodes und schreibt nich
 
 ---
 
+## 0. Am einfachsten: die Bedienoberfläche im Browser (Mac & Windows)
+
+```bash
+open-mechanic serve --open
+```
+
+Öffnet das **Cockpit** unter http://127.0.0.1:8765 – alles per Klick, ohne Terminal-Befehle:
+
+- **Cockpit:** Adapter verbinden (oder „Adapter suchen“), Live-Rundinstrumente (Drehzahl, Tempo,
+  Kühlmittel, Spannung, Last, Ladedruck, DPF-Differenzdruck), Fehlercodes lesen
+- **Komplett-Scan:** Assistent durch Start → Leerlauf → Drehzahl → Fahrt → Diagnose, mit
+  Warmlauf-Hinweis, Drehzahl-Zielband, Fortschritt und „Phase beenden“
+- **Berichte:** alle Scans, Bericht/CSV öffnen, KI-Diagnose per Klick
+- **Logbuch** und **Einstellungen** (Fahrzeug, hell/dunkel)
+
+Die Seite ist nur auf deinem Rechner erreichbar (127.0.0.1) und braucht kein Internet – nur die
+KI-Diagnose geht online zu Claude. Andere Webseiten können keine Aktionen auslösen.
+
+---
+
 ## 1. Installation
 
 ```bash

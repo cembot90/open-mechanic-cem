@@ -141,7 +141,9 @@ def add_scan_parsers(subparsers: Any, add_connection_args: Any) -> None:
     logbook.add_argument("--date", default=None, help="Datum JJJJ-MM-TT (Standard: heute)")
     logbook.add_argument("--cost", type=float, default=None, help="Kosten")
 
-    serve = subparsers.add_parser("serve", help="Weboberfläche im Browser (Scans, Berichte, CSV)")
+    serve = subparsers.add_parser(
+        "serve", help="Bedienoberfläche im Browser: Cockpit, Scan-Assistent, Berichte"
+    )
     serve.add_argument("--port", type=int, default=8765, help="Port (Standard 8765)")
     serve.add_argument("--open", action="store_true", help="Browser automatisch öffnen")
 
@@ -201,13 +203,41 @@ def _live_text(phase_title: str, sweep: int, readings: dict[str, Reading]) -> Te
     return text
 
 
-def run_scan(args: argparse.Namespace, console: Console, profile: VehicleProfile | None) -> int:
+def build_scan_report(
+    connection: OBDConnection,
+    raw: Any,
+    sensors: list[Any],
+    profile: VehicleProfile | None,
+    notes: str | None,
+) -> ScanReport:
+    """Everything a scan records before its phases: VIN, codes, readiness, Mode 06..."""
     from open_mechanic.tools import (
         FREEZE_FRAME_COMMANDS,
         _query_named_commands,
         _readiness_rows,
     )
 
+    dtcs = DTCReader(connection).get_dtcs()
+    status_cmd = getattr(obd.commands, "STATUS", None)
+    readiness = _readiness_rows(raw, "STATUS", status_cmd) if status_cmd is not None else []
+    freeze_frame = _query_named_commands(raw, FREEZE_FRAME_COMMANDS)
+    return ScanReport(
+        created_at=datetime.now().isoformat(timespec="seconds"),
+        vehicle=asdict(profile) if profile is not None else None,
+        port=connection.get_port(),
+        protocol=raw.protocol_name() if raw is not None else "unknown",
+        vin=_read_vin(raw),
+        sensor_count=len(sensors),
+        sensor_sources=dict(Counter(sensor.source for sensor in sensors)),
+        dtcs=[asdict(dtc) for dtc in dtcs],
+        readiness=readiness,
+        freeze_frame=[row for row in freeze_frame if row.get("status") == "ok"],
+        monitor_tests=read_monitor_tests(raw),
+        notes=notes,
+    )
+
+
+def run_scan(args: argparse.Namespace, console: Console, profile: VehicleProfile | None) -> int:
     try:
         phases = parse_phases(str(getattr(args, "phases", ",".join(DEFAULT_PHASES))))
     except ValueError as exc:
@@ -240,12 +270,11 @@ def run_scan(args: argparse.Namespace, console: Console, profile: VehicleProfile
     try:
         with console.status("Suche alle unterstützten Sensoren..."):
             sensors = discover_sensors(raw, load_packs())
-            vin = _read_vin(raw)
-            dtcs = DTCReader(connection).get_dtcs()
-            status_cmd = getattr(obd.commands, "STATUS", None)
-            readiness = _readiness_rows(raw, "STATUS", status_cmd) if status_cmd is not None else []
-            freeze_frame = _query_named_commands(raw, FREEZE_FRAME_COMMANDS)
-            monitor_tests = read_monitor_tests(raw)
+            report = build_scan_report(
+                connection, raw, sensors, profile, getattr(args, "notes", None)
+            )
+        dtcs = report.dtcs
+        monitor_tests = report.monitor_tests
 
         sources = Counter(sensor.source for sensor in sensors)
         console.print(
@@ -263,28 +292,13 @@ def run_scan(args: argparse.Namespace, console: Console, profile: VehicleProfile
             )
         if dtcs:
             console.print(
-                f"[red]Fehlercodes:[/red] {', '.join(f'{d.code} ({d.status})' for d in dtcs)}"
+                "[red]Fehlercodes:[/red] " + ", ".join(f"{d['code']} ({d['status']})" for d in dtcs)
             )
             texts = load_dtc_texts()
             for dtc in dtcs:
-                meaning = german_text(dtc.code, None, texts)
+                meaning = german_text(str(dtc["code"]), None, texts)
                 if meaning:
-                    console.print(f"  [dim]{dtc.code}: {meaning}[/dim]")
-
-        report = ScanReport(
-            created_at=datetime.now().isoformat(timespec="seconds"),
-            vehicle=asdict(profile) if profile is not None else None,
-            port=connection.get_port(),
-            protocol=protocol,
-            vin=vin,
-            sensor_count=len(sensors),
-            sensor_sources=dict(sources),
-            dtcs=[asdict(dtc) for dtc in dtcs],
-            readiness=readiness,
-            freeze_frame=[row for row in freeze_frame if row.get("status") == "ok"],
-            monitor_tests=monitor_tests,
-            notes=getattr(args, "notes", None),
-        )
+                    console.print(f"  [dim]{dtc['code']}: {meaning}[/dim]")
 
         for phase_key in phases:
             phase = PHASES[phase_key]

@@ -132,6 +132,7 @@ def test_diagnose_endpoint_passes_request_to_service() -> None:
 
     response = client.post(
         "/api/diagnose",
+        headers={"X-Open-Mechanic": "1"},
         json={
             "year": 2018,
             "make": "Ford",
@@ -144,3 +145,12 @@ def test_diagnose_endpoint_passes_request_to_service() -> None:
     assert response.status_code == 200
     assert response.json()["summary"] == "Catalyst efficiency below threshold"
     assert service.diagnose_requests[0].bypass_cache is True
+
+
+def test_requests_must_be_local_and_post_needs_client_header() -> None:
+    client = TestClient(create_app(service=FakeService()))
+    assert client.get("/api/health", headers={"host": "evil.example:8765"}).status_code == 403
+    assert client.get("/api/health", headers={"host": "127.0.0.1:8765"}).status_code == 200
+    assert client.get("/api/health", headers={"host": "localhost"}).status_code == 200
+    body = {"year": 2018, "make": "Ford", "model": "F-150", "mileage": 1}
+    assert client.post("/api/diagnose", json=body).status_code == 403

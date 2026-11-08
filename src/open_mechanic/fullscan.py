@@ -195,7 +195,7 @@ def run_phase(
 
     warnings = check_phase(phase.key, channels)
     if interrupted:
-        warnings.append("Phase vorzeitig beendet (Ctrl-C).")
+        warnings.append("Phase vorzeitig beendet.")
 
     return PhaseResult(
         phase=phase.key,

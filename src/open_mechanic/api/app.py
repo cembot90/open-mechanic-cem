@@ -1,7 +1,11 @@
 from __future__ import annotations
 
-from fastapi import FastAPI
+from typing import Any
 
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse, Response
+
+from .control import ControlSession, build_router
 from .schemas import (
     DiagnoseRequest,
     DiagnosisResponse,
@@ -13,10 +17,30 @@ from .schemas import (
 from .services import DiagnosticAPIService
 from .web import router as web_router
 
+ALLOWED_HOSTS = frozenset({"127.0.0.1", "localhost", "testserver"})
+CLIENT_HEADER = "x-open-mechanic"
 
-def create_app(service: DiagnosticAPIService | None = None) -> FastAPI:
+
+def create_app(
+    service: DiagnosticAPIService | None = None, control: ControlSession | None = None
+) -> FastAPI:
     app = FastAPI(title="open-mechanic API", version="0.1.0")
     api_service = service or DiagnosticAPIService()
+
+    @app.middleware("http")
+    async def local_only(request: Request, call_next: Any) -> Response:
+        # Only answer requests addressed to this machine (blocks DNS rebinding) and require
+        # a custom header on state-changing requests, which other websites cannot send
+        # without a CORS preflight that this server never approves.
+        host = (request.headers.get("host") or "").rsplit(":", 1)[0].strip("[]")
+        if host not in ALLOWED_HOSTS:
+            return JSONResponse({"detail": "Nur lokal erreichbar"}, status_code=403)
+        if request.method not in {"GET", "HEAD", "OPTIONS"} and not request.headers.get(
+            CLIENT_HEADER
+        ):
+            return JSONResponse({"detail": "Fehlender Client-Header"}, status_code=403)
+        response: Response = await call_next(request)
+        return response
 
     @app.get("/api/health", response_model=HealthResponse)
     def health() -> HealthResponse:
@@ -42,5 +66,6 @@ def create_app(service: DiagnosticAPIService | None = None) -> FastAPI:
     def diagnose(request: DiagnoseRequest) -> DiagnosisResponse:
         return api_service.diagnose(request)
 
+    app.include_router(build_router(control or ControlSession()))
     app.include_router(web_router)
     return app

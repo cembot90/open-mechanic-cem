@@ -52,7 +52,7 @@ def _report(
 
 def test_index_empty() -> None:
     client = TestClient(create_app())
-    response = client.get("/")
+    response = client.get("/scans")
     assert response.status_code == 200
     assert "Noch keine Scans" in response.text
     assert client.get("/api/scans").json() == []
@@ -66,7 +66,7 @@ def test_index_reports_csv_and_json() -> None:
     (SCANS_DIR / "scan-broken.json").write_text("{", encoding="utf-8")
     client = TestClient(create_app())
 
-    index = client.get("/").text
+    index = client.get("/scans").text
     assert "2026-11-08 10:00:00" in index and "Kritisch" in index and "unlesbar" in index
     assert "Veränderungen seit 2026-10-15" in index
     assert "Erhöhte Drehzahl im Stand – DPF Differenzdruck: 4 → 6 kPa (+50.0 %)" in index
@@ -95,7 +95,7 @@ def test_index_reports_csv_and_json() -> None:
 def test_index_without_changes() -> None:
     save_scan(_report("2026-10-15T10:00:00", 4.0, "scan-1.json"))
     save_scan(_report("2026-11-08T10:00:00", 4.0, "scan-2.json"))
-    assert "Keine nennenswerten" in TestClient(create_app()).get("/").text
+    assert "Keine nennenswerten" in TestClient(create_app()).get("/scans").text
 
 
 def test_csv_text_matches_export(tmp_path: Any) -> None:

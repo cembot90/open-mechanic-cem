@@ -130,7 +130,7 @@ def test_run_phase_ctrl_c_keeps_data(monkeypatch: pytest.MonkeyPatch) -> None:
     result = run_phase(object(), [], "idle", duration=100.0, clock=_Clock(0.1))
 
     assert result.sweeps == 1
-    assert result.warnings[-1] == "Phase vorzeitig beendet (Ctrl-C)."
+    assert result.warnings[-1] == "Phase vorzeitig beendet."
 
 
 def test_run_phase_ctrl_c_before_first_sweep_propagates(monkeypatch: pytest.MonkeyPatch) -> None:

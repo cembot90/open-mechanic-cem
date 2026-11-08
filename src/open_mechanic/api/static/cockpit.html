@@ -1,0 +1,593 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>open-mechanic Cockpit</title>
+<style>
+:root {
+  --bg: #0b0b0d; --bg2: #141417; --card: #18181c; --card2: #202026; --line: #2c2c33;
+  --fg: #f5f5f7; --muted: #9a9aa3; --red: #e10600; --red2: #ff2a1f; --redglow: rgba(225,6,0,.35);
+  --ok: #34c759; --warn: #ffb020; --crit: #ff3b30; --white: #ffffff;
+  --radius: 16px; --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) {
+    --bg: #f4f4f6; --bg2: #ffffff; --card: #ffffff; --card2: #f1f1f4; --line: #e3e3e8;
+    --fg: #111114; --muted: #62626b; --redglow: rgba(225,6,0,.18);
+  }
+}
+:root[data-theme="light"] {
+  --bg: #f4f4f6; --bg2: #ffffff; --card: #ffffff; --card2: #f1f1f4; --line: #e3e3e8;
+  --fg: #111114; --muted: #62626b; --redglow: rgba(225,6,0,.18);
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.5 var(--font); }
+a { color: var(--red2); }
+button, input, select, textarea { font: inherit; color: inherit; }
+.wrap { max-width: 1180px; margin: 0 auto; padding: 0 16px; }
+
+/* ---------- top bar ---------- */
+.topbar { position: sticky; top: 0; z-index: 10; background: color-mix(in srgb, var(--bg) 86%, transparent);
+  backdrop-filter: blur(12px); border-bottom: 1px solid var(--line); }
+.topbar .wrap { display: flex; align-items: center; gap: 16px; height: 58px; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 800; letter-spacing: .02em; }
+.brand-mark { width: 28px; height: 28px; border-radius: 8px; background: var(--red);
+  display: grid; place-items: center; box-shadow: 0 0 18px var(--redglow); }
+.brand-mark svg { width: 18px; height: 18px; }
+.brand small { font-weight: 500; color: var(--muted); letter-spacing: 0; }
+nav { display: flex; gap: 4px; margin-left: auto; overflow-x: auto; scrollbar-width: none; }
+nav button { background: none; border: 0; padding: 8px 12px; border-radius: 10px; color: var(--muted);
+  cursor: pointer; white-space: nowrap; font-weight: 600; }
+nav button[aria-current="page"] { color: var(--fg); background: var(--card2); box-shadow: inset 0 -2px 0 var(--red); }
+nav button:hover { color: var(--fg); }
+
+/* ---------- hero ---------- */
+.hero { position: relative; overflow: hidden; margin: 20px 0 8px; border-radius: 24px; padding: 34px 32px 28px;
+  background:
+    linear-gradient(115deg, transparent 0 62%, var(--red) 62% 66%, transparent 66% 68%, var(--red) 68% 69%, transparent 69%),
+    radial-gradient(120% 140% at 100% 0%, color-mix(in srgb, var(--red) 22%, transparent) 0%, transparent 55%),
+    repeating-linear-gradient(45deg, rgba(255,255,255,.025) 0 2px, transparent 2px 6px),
+    linear-gradient(180deg, #17171b, #0d0d10);
+  color: #fff; border: 1px solid #26262c; }
+.hero::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 4px;
+  background: linear-gradient(90deg, var(--red), var(--red2) 40%, transparent); }
+.eyebrow { text-transform: uppercase; letter-spacing: .16em; font-size: 12px; color: #c9c9cf; margin: 0 0 8px; font-weight: 700; }
+.hero h1 { font-size: clamp(30px, 5.4vw, 56px); line-height: 1.02; margin: 0; letter-spacing: -.02em; font-weight: 900; max-width: 15ch; }
+.hero h1 em { font-style: normal; color: var(--red2); }
+.hero-sub { color: #c9c9cf; margin: 12px 0 0; max-width: 56ch; }
+.hero-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 22px; }
+.pill { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 999px;
+  background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.14); font-size: 13px; font-weight: 600; }
+.dot { width: 9px; height: 9px; border-radius: 50%; background: #6b6b73; }
+.dot.on { background: var(--ok); box-shadow: 0 0 10px var(--ok); }
+.dot.busy { background: var(--warn); animation: pulse 1s infinite; }
+.dot.err { background: var(--crit); }
+@keyframes pulse { 50% { opacity: .35; } }
+
+.btn { text-decoration: none; display: inline-flex; align-items: center; justify-content: center; gap: 8px; border: 0; cursor: pointer;
+  padding: 11px 18px; border-radius: 12px; font-weight: 700; letter-spacing: .01em; transition: transform .08s, filter .15s; }
+.btn:active { transform: translateY(1px); }
+.btn:disabled { opacity: .45; cursor: not-allowed; }
+.btn-red { background: linear-gradient(180deg, var(--red2), var(--red)); color: #fff; box-shadow: 0 6px 22px var(--redglow); }
+.btn-red:hover:not(:disabled) { filter: brightness(1.08); }
+.btn-ghost { background: var(--card2); color: var(--fg); border: 1px solid var(--line); }
+.hero .btn-ghost { background: rgba(255,255,255,.08); color: #fff; border-color: rgba(255,255,255,.18); }
+.btn-small { padding: 7px 12px; font-size: 13px; border-radius: 10px; }
+
+/* ---------- layout ---------- */
+section.view { display: none; padding: 12px 0 64px; }
+section.view.active { display: block; }
+h2 { font-size: 20px; margin: 28px 0 12px; letter-spacing: -.01em; }
+h2 .tag { font-size: 11px; vertical-align: middle; margin-left: 8px; color: var(--red2); letter-spacing: .14em; text-transform: uppercase; }
+.grid { display: grid; gap: 14px; }
+.g-gauges { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); }
+.g-2 { grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px; }
+.card h3 { margin: 0 0 10px; font-size: 15px; }
+.muted { color: var(--muted); }
+.small { font-size: 13px; }
+label { display: block; font-size: 13px; color: var(--muted); margin: 10px 0 4px; font-weight: 600; }
+input, select, textarea { width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg2); }
+input:focus, select:focus, textarea:focus { outline: 2px solid var(--red); outline-offset: 1px; }
+.row { display: flex; gap: 10px; flex-wrap: wrap; align-items: end; }
+.row > * { flex: 1 1 140px; }
+.empty { padding: 26px; text-align: center; color: var(--muted); border: 1px dashed var(--line); border-radius: var(--radius); }
+.msg { margin-top: 10px; font-size: 14px; }
+.msg.err { color: var(--crit); } .msg.ok { color: var(--ok); }
+
+/* ---------- gauges ---------- */
+.gauge { position: relative; background: radial-gradient(120% 90% at 50% 0%, var(--card2), var(--card)); text-align: center; padding: 14px 12px 12px; }
+.gauge svg { width: 100%; max-width: 170px; display: block; margin: 0 auto; }
+.gauge .track { stroke: var(--line); }
+.gauge .zone { stroke: var(--red); opacity: .55; }
+.gauge .val-arc { stroke: var(--fg); transition: stroke-dashoffset .4s ease; }
+.gauge.hot .val-arc { stroke: var(--red2); }
+.gauge .needle-val { font-size: 30px; font-weight: 900; font-variant-numeric: tabular-nums; fill: var(--fg); }
+.gauge .unit { font-size: 11px; fill: var(--muted); letter-spacing: .08em; }
+.gauge .name { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .1em; color: var(--muted); margin-top: -6px; }
+.gauge.off { opacity: .45; }
+
+/* ---------- scan wizard ---------- */
+.steps { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin: 4px 0 18px; }
+.step { padding: 10px 12px; border-radius: 12px; background: var(--card); border: 1px solid var(--line); font-size: 13px; font-weight: 700; color: var(--muted); }
+.step b { display: block; font-size: 11px; letter-spacing: .14em; color: var(--muted); }
+.step.done { color: var(--fg); border-color: color-mix(in srgb, var(--ok) 60%, var(--line)); }
+.step.done b { color: var(--ok); }
+.step.now { color: var(--fg); border-color: var(--red); box-shadow: 0 0 0 1px var(--red), 0 8px 26px var(--redglow); }
+.step.now b { color: var(--red2); }
+.phase-card { display: grid; grid-template-columns: 1.2fr 1fr; gap: 18px; }
+@media (max-width: 760px) { .phase-card { grid-template-columns: 1fr; } .steps { grid-template-columns: repeat(3, 1fr); } }
+.big { font-size: 64px; font-weight: 900; line-height: 1; font-variant-numeric: tabular-nums; letter-spacing: -.03em; }
+.bar { height: 10px; border-radius: 99px; background: var(--card2); overflow: hidden; border: 1px solid var(--line); }
+.bar > i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--red), var(--red2)); transition: width .4s; }
+.band { position: relative; height: 18px; border-radius: 99px; background: var(--card2); border: 1px solid var(--line); margin-top: 10px; }
+.band .target { position: absolute; top: 0; bottom: 0; background: color-mix(in srgb, var(--ok) 35%, transparent); border-left: 2px solid var(--ok); border-right: 2px solid var(--ok); }
+.band .mark { position: absolute; top: -4px; width: 4px; height: 24px; border-radius: 2px; background: var(--red2); transform: translateX(-2px); transition: left .3s; box-shadow: 0 0 10px var(--redglow); }
+.warnlist { margin: 10px 0 0; padding-left: 18px; color: var(--warn); }
+
+/* ---------- lists ---------- */
+table { width: 100%; border-collapse: collapse; font-size: 14px; }
+th, td { text-align: left; padding: 9px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .08em; }
+.scroll { overflow-x: auto; }
+.badge { display: inline-block; padding: 2px 10px; border-radius: 999px; font-weight: 700; font-size: 12px; border: 1px solid currentColor; }
+.sev-info { color: var(--ok); } .sev-warning { color: var(--warn); } .sev-critical, .sev-do_not_drive { color: var(--crit); }
+.code { font-weight: 800; color: var(--red2); font-variant-numeric: tabular-nums; }
+.toast { position: fixed; right: 16px; bottom: 16px; max-width: 360px; padding: 12px 16px; border-radius: 12px; background: var(--card);
+  border: 1px solid var(--line); border-left: 4px solid var(--red); box-shadow: 0 10px 30px rgba(0,0,0,.35); display: none; z-index: 20; }
+footer { color: var(--muted); font-size: 12px; padding: 20px 0 40px; border-top: 1px solid var(--line); }
+@media (max-width: 640px) {
+  .topbar .wrap { flex-wrap: wrap; height: auto; padding-top: 10px; padding-bottom: 6px; gap: 6px; }
+  .brand small { display: none; }
+  nav { width: 100%; margin-left: 0; }
+}
+@media (max-width: 520px) { .hero { padding: 26px 20px 22px; border-radius: 18px; } .big { font-size: 48px; } }
+</style>
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <div class="brand">
+    <div class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round"><path d="M4 15a8 8 0 1 1 16 0"/><path d="M12 15l4-5"/></svg></div>
+    open-mechanic <small>Cockpit</small>
+  </div>
+  <nav id="nav" aria-label="Bereiche">
+    <button data-view="cockpit" aria-current="page">Cockpit</button>
+    <button data-view="scan">Komplett-Scan</button>
+    <button data-view="reports">Berichte</button>
+    <button data-view="logbook">Logbuch</button>
+    <button data-view="settings">Einstellungen</button>
+  </nav>
+</div></header>
+
+<main class="wrap">
+  <div class="hero">
+    <p class="eyebrow" id="hero-eyebrow">OBD-II Diagnose · nur lesend</p>
+    <h1 id="hero-title">Dein <em>Auto</em></h1>
+    <p class="hero-sub" id="hero-sub">Adapter verbinden, alle Sensoren in drei Phasen aufzeichnen und von Claude auswerten lassen.</p>
+    <div class="hero-row">
+      <span class="pill"><span class="dot" id="conn-dot"></span><span id="conn-text">Nicht verbunden</span></span>
+      <span class="pill" id="sensor-pill" hidden></span>
+      <span class="pill" id="api-pill"></span>
+    </div>
+    <div class="hero-row">
+      <button class="btn btn-red" id="hero-connect">Verbinden</button>
+      <button class="btn btn-ghost" id="hero-scan">Komplett-Scan starten</button>
+    </div>
+  </div>
+
+  <!-- ===================== COCKPIT ===================== -->
+  <section class="view active" id="view-cockpit">
+    <h2>Live-Instrumente <span class="tag" id="live-src"></span></h2>
+    <div class="grid g-gauges" id="gauges"></div>
+    <div class="grid g-2" style="margin-top:14px">
+      <div class="card">
+        <h3>Adapter</h3>
+        <label for="port">Port (leer = automatisch: USB → WLAN)</label>
+        <input id="port" placeholder="z. B. 192.168.0.10:35000, ble, /dev/cu.usbserial-…, COM3, sim://dpf" autocomplete="off">
+        <div class="row" style="margin-top:12px">
+          <button class="btn btn-red" id="btn-connect">Verbinden</button>
+          <button class="btn btn-ghost" id="btn-disconnect">Trennen</button>
+          <button class="btn btn-ghost" id="btn-adapters">Adapter suchen</button>
+        </div>
+        <div class="msg muted" id="conn-msg"></div>
+        <div class="msg small muted" id="adapter-list"></div>
+      </div>
+      <div class="card">
+        <h3>Fehlercodes</h3>
+        <button class="btn btn-ghost" id="btn-codes">Fehlercodes lesen</button>
+        <div id="codes" class="msg"></div>
+        <p class="small muted">Nur lesend – open-mechanic löscht keine Fehler.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================== SCAN ===================== -->
+  <section class="view" id="view-scan">
+    <h2>Komplett-Scan <span class="tag">alle Sensoren · 3 Phasen</span></h2>
+    <div class="steps" id="steps"></div>
+    <div id="scan-body"></div>
+  </section>
+
+  <!-- ===================== REPORTS ===================== -->
+  <section class="view" id="view-reports">
+    <h2>Berichte</h2>
+    <p class="muted small">Berichte öffnen sich in einem neuen Tab. <a href="/scans" target="_blank" rel="noopener">Verlauf &amp; Vergleich</a></p>
+    <div id="reports"></div>
+  </section>
+
+  <!-- ===================== LOGBOOK ===================== -->
+  <section class="view" id="view-logbook">
+    <h2>Wartungs-Logbuch</h2>
+    <div class="card">
+      <form id="log-form" class="row">
+        <div style="flex:3 1 260px"><label for="log-text">Eintrag</label><input id="log-text" required maxlength="300" placeholder="z. B. DPF gereinigt, Ölwechsel 5W-30"></div>
+        <div><label for="log-km">km</label><input id="log-km" type="number" min="0" inputmode="numeric"></div>
+        <div><label for="log-date">Datum</label><input id="log-date" type="date"></div>
+        <div><label for="log-cost">Kosten €</label><input id="log-cost" type="number" min="0" step="0.01"></div>
+        <div style="flex:0 0 auto"><button class="btn btn-red" type="submit">Eintragen</button></div>
+      </form>
+      <div class="msg" id="log-msg"></div>
+    </div>
+    <div id="logbook" style="margin-top:14px"></div>
+  </section>
+
+  <!-- ===================== SETTINGS ===================== -->
+  <section class="view" id="view-settings">
+    <h2>Fahrzeug</h2>
+    <div class="card">
+      <form id="profile-form" class="row">
+        <div><label for="p-year">Baujahr</label><input id="p-year" type="number" min="1980" max="2100" required></div>
+        <div><label for="p-make">Marke</label><input id="p-make" required maxlength="60"></div>
+        <div style="flex:2 1 220px"><label for="p-model">Modell / Motor</label><input id="p-model" required maxlength="80" placeholder="z. B. Passat 2.0 TDI"></div>
+        <div><label for="p-km">km-Stand</label><input id="p-km" type="number" min="0"></div>
+        <div style="flex:0 0 auto"><button class="btn btn-red" type="submit">Speichern</button></div>
+      </form>
+      <div class="msg" id="profile-msg"></div>
+    </div>
+    <h2>KI-Diagnose</h2>
+    <div class="card" id="ai-card"></div>
+    <h2>Darstellung</h2>
+    <div class="card row">
+      <div><label for="theme">Farbschema</label>
+        <select id="theme"><option value="">Automatisch</option><option value="dark">Dunkel</option><option value="light">Hell</option></select></div>
+    </div>
+  </section>
+
+  <footer>open-mechanic · basiert auf speed785/open-mechanic (MIT) · Nur lesende OBD-II-Auslesung. Keine Haftung – sicherheitsrelevante Reparaturen von Fachleuten prüfen lassen.</footer>
+</main>
+<div class="toast" id="toast" role="status"></div>
+
+<script>
+"use strict";
+const $ = (s) => document.querySelector(s);
+const HDR = { "X-Open-Mechanic": "1", "Content-Type": "application/json" };
+let STATUS = null;
+let VIEW = "cockpit";
+
+function el(tag, attrs = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "class") node.className = v;
+    else if (k === "text") node.textContent = v;
+    else if (k.startsWith("on")) node.addEventListener(k.slice(2), v);
+    else if (v !== null && v !== undefined && v !== false) node.setAttribute(k, v === true ? "" : v);
+  }
+  for (const c of children.flat()) if (c !== null && c !== undefined) node.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  return node;
+}
+async function api(path, body) {
+  const opts = body === undefined ? {} : { method: "POST", headers: HDR, body: JSON.stringify(body) };
+  const res = await fetch(path, opts);
+  let data = null;
+  try { data = await res.json(); } catch (_) { /* empty */ }
+  if (!res.ok) throw new Error((data && (typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail))) || res.statusText);
+  return data;
+}
+function toast(text) {
+  const t = $("#toast"); t.textContent = text; t.style.display = "block";
+  clearTimeout(toast.timer); toast.timer = setTimeout(() => (t.style.display = "none"), 4500);
+}
+const fmt = (v, d = 0) => (typeof v === "number" ? v.toLocaleString("de-DE", { maximumFractionDigits: d, minimumFractionDigits: 0 }) : String(v ?? "–"));
+const SEV = { info: "OK / Info", warning: "Warnung", critical: "Kritisch", do_not_drive: "Nicht weiterfahren" };
+
+/* ---------- theme ---------- */
+function applyTheme(v) { if (v) document.documentElement.dataset.theme = v; else delete document.documentElement.dataset.theme; }
+try { const t = localStorage.getItem("om-theme") || ""; $("#theme").value = t; applyTheme(t); } catch (_) {}
+$("#theme").addEventListener("change", (e) => { applyTheme(e.target.value); try { localStorage.setItem("om-theme", e.target.value); } catch (_) {} });
+
+/* ---------- navigation ---------- */
+function show(view) {
+  VIEW = view;
+  for (const b of document.querySelectorAll("#nav button")) {
+    if (b.dataset.view === view) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
+  }
+  for (const s of document.querySelectorAll("section.view")) s.classList.toggle("active", s.id === "view-" + view);
+  if (view === "reports") loadReports();
+  if (view === "logbook") loadLogbook();
+  if (view === "settings") loadSettings();
+  if (view === "scan") { LAST_SCAN_KEY = ""; renderScan(); }
+}
+$("#nav").addEventListener("click", (e) => { const b = e.target.closest("button[data-view]"); if (b) show(b.dataset.view); });
+
+/* ---------- gauges ---------- */
+const GAUGES = [
+  { key: "RPM", name: "Drehzahl", unit: "U/MIN", min: 0, max: 6000, red: 4500, d: 0 },
+  { key: "SPEED", name: "Tempo", unit: "KM/H", min: 0, max: 240, d: 0 },
+  { key: "COOLANT_TEMP", name: "Kühlmittel", unit: "°C", min: 40, max: 130, red: 110, d: 0 },
+  { key: "CONTROL_MODULE_VOLTAGE", name: "Spannung", unit: "V", min: 10, max: 16, red: 15, d: 1 },
+  { key: "ENGINE_LOAD", name: "Last", unit: "%", min: 0, max: 100, d: 0 },
+  { key: "BOOST_PRESSURE_ACTUAL_A", name: "Ladedruck", unit: "KPA", min: 90, max: 260, d: 0 },
+  { key: "DPF_BANK1_DELTA", name: "DPF Δp", unit: "KPA", min: 0, max: 30, red: 15, d: 1 },
+];
+const ARC = 251.3; // 270° of r=53.3 circle path length used below
+function gaugeSvg() {
+  return `<svg viewBox="0 0 140 120" aria-hidden="true">
+    <path class="track" d="M 32 104 A 53 53 0 1 1 108 104" fill="none" stroke-width="10" stroke-linecap="round"/>
+    <path class="zone" fill="none" stroke-width="10" stroke-linecap="butt"/>
+    <path class="val-arc" d="M 32 104 A 53 53 0 1 1 108 104" fill="none" stroke-width="10" stroke-linecap="round" stroke-dasharray="${ARC}" stroke-dashoffset="${ARC}"/>
+    <text class="needle-val" x="70" y="78" text-anchor="middle">–</text>
+    <text class="unit" x="70" y="96" text-anchor="middle"></text></svg>`;
+}
+function arcPoint(f) { const a = (135 + 270 * f) * Math.PI / 180; return [70 + 53 * Math.cos(a), 70 + 53 * Math.sin(a)]; }
+function buildGauges() {
+  const box = $("#gauges"); box.textContent = "";
+  for (const g of GAUGES) {
+    const card = el("div", { class: "card gauge off", id: "g-" + g.key });
+    card.innerHTML = gaugeSvg();
+    card.querySelector(".unit").textContent = g.unit;
+    if (g.red !== undefined) {
+      const f0 = (g.red - g.min) / (g.max - g.min); const [x0, y0] = arcPoint(f0); const [x1, y1] = arcPoint(1);
+      card.querySelector(".zone").setAttribute("d", `M ${x0.toFixed(1)} ${y0.toFixed(1)} A 53 53 0 ${270 * (1 - f0) > 180 ? 1 : 0} 1 ${x1.toFixed(1)} ${y1.toFixed(1)}`);
+    }
+    card.append(el("div", { class: "name", text: g.name }));
+    box.append(card);
+  }
+}
+function updateGauges(readings) {
+  for (const g of GAUGES) {
+    const card = $("#g-" + g.key); const r = readings[g.key];
+    if (!r || typeof r.value !== "number") { card.classList.add("off"); card.querySelector(".needle-val").textContent = "–"; card.querySelector(".val-arc").style.strokeDashoffset = ARC; continue; }
+    const f = Math.max(0, Math.min(1, (r.value - g.min) / (g.max - g.min)));
+    card.classList.remove("off");
+    card.classList.toggle("hot", g.red !== undefined && r.value >= g.red);
+    card.querySelector(".needle-val").textContent = fmt(r.value, g.d);
+    card.querySelector(".val-arc").style.strokeDashoffset = (ARC * (1 - f)).toFixed(1);
+  }
+}
+
+/* ---------- status / hero ---------- */
+function renderStatus(s) {
+  STATUS = s;
+  const p = s.profile;
+  $("#hero-title").innerHTML = "";
+  if (p) { $("#hero-title").append(`${p.year} ${p.make} `, el("em", { text: p.model })); }
+  else { $("#hero-title").append("Dein ", el("em", { text: "Auto" })); }
+  $("#hero-eyebrow").textContent = p && p.mileage ? `OBD-II Diagnose · ${fmt(p.mileage)} km · nur lesend` : "OBD-II Diagnose · nur lesend";
+  const busy = s.state === "connecting" || (s.job && s.job.running);
+  $("#conn-dot").className = "dot " + (s.state === "connected" ? (busy ? "busy" : "on") : s.state === "error" ? "err" : busy ? "busy" : "");
+  $("#conn-text").textContent = s.state === "connected" ? `Verbunden · ${s.protocol || ""}` : s.state === "connecting" ? "Verbinde…" : s.state === "error" ? "Verbindung fehlgeschlagen" : "Nicht verbunden";
+  const sp = $("#sensor-pill"); sp.hidden = s.state !== "connected"; sp.textContent = `${s.sensor_count} Sensoren · ${s.port || ""}`;
+  $("#api-pill").textContent = s.api_key ? `Claude bereit · ${s.model}` : "Claude: API-Schlüssel fehlt";
+  $("#conn-msg").textContent = s.message || "";
+  $("#conn-msg").className = "msg " + (s.state === "error" ? "err" : "muted");
+  $("#hero-connect").textContent = s.state === "connected" ? "Trennen" : "Verbinden";
+  $("#hero-connect").disabled = s.state === "connecting" || (s.job && s.job.running);
+  $("#btn-connect").disabled = s.state === "connecting" || s.state === "connected";
+  $("#btn-disconnect").disabled = s.state !== "connected" || (s.job && s.job.running);
+  $("#btn-codes").disabled = s.state !== "connected" || (s.job && s.job.running);
+  if (VIEW === "scan") renderScan();
+}
+async function refresh() {
+  try { renderStatus(await api("/api/control/status")); } catch (e) { $("#conn-text").textContent = "Server nicht erreichbar"; }
+  if (STATUS && STATUS.state === "connected") {
+    try { const live = await api("/api/control/live"); updateGauges(live.readings); $("#live-src").textContent = live.source === "scan" ? "aus laufendem Scan" : "live"; } catch (_) {}
+  } else { updateGauges({}); $("#live-src").textContent = ""; }
+}
+
+/* ---------- connect ---------- */
+async function connect() {
+  try { renderStatus(await api("/api/control/connect", { port: $("#port").value.trim() || null })); } catch (e) { toast(e.message); }
+}
+async function disconnect() { try { renderStatus(await api("/api/control/disconnect", {})); } catch (e) { toast(e.message); } }
+$("#btn-connect").onclick = connect;
+$("#btn-disconnect").onclick = disconnect;
+$("#hero-connect").onclick = () => (STATUS && STATUS.state === "connected" ? disconnect() : connect());
+$("#hero-scan").onclick = () => show("scan");
+$("#btn-adapters").onclick = async () => {
+  $("#adapter-list").textContent = "Suche…";
+  try {
+    const a = await api("/api/control/adapters"); const box = $("#adapter-list"); box.textContent = "";
+    const all = [...a.usb.map((p) => ["USB", p]), ...a.wifi.map((p) => ["WLAN", p])];
+    if (!all.length) { box.textContent = "Kein USB-Adapter und kein WLAN-Dongle gefunden. Für Bluetooth LE: „ble“ eintragen."; return; }
+    for (const [kind, p] of all) box.append(el("button", { class: "btn btn-ghost btn-small", style: "margin:4px 6px 0 0", onclick: () => ($("#port").value = p), text: `${kind}: ${p}` }));
+  } catch (e) { $("#adapter-list").textContent = e.message; }
+};
+$("#btn-codes").onclick = async () => {
+  const box = $("#codes"); box.textContent = "Lese…";
+  try {
+    const codes = await api("/api/control/codes"); box.textContent = "";
+    if (!codes.length) { box.append(el("span", { class: "sev-info", text: "✓ Keine Fehlercodes gespeichert oder anstehend." })); return; }
+    for (const c of codes) box.append(el("div", {}, el("span", { class: "code", text: c.code }), ` · ${c.status} · ${c.meaning || c.description}`));
+  } catch (e) { box.textContent = e.message; }
+};
+
+/* ---------- scan wizard ---------- */
+const STEP_KEYS = ["start", "idle", "revved", "drive", "done"];
+let LAST_SCAN_KEY = "";
+function renderScan() {
+  if (!STATUS) return;
+  const s = STATUS, job = s.job || {}, scan = s.scan;
+  const done = scan ? [...scan.phases_done, ...scan.skipped] : [];
+  const running = job.running && job.kind === "phase";
+  let current = !scan ? (s.last_scan_file ? "done" : "start") : running ? job.phase : (["idle", "revved", "drive"].find((k) => !done.includes(k)) || "done");
+  const titles = { start: "Start", idle: "Leerlauf", revved: "Drehzahl", drive: "Fahrt", done: "Diagnose" };
+  const steps = $("#steps"); steps.textContent = "";
+  STEP_KEYS.forEach((k, i) => {
+    const isDone = (k === "start" && scan) || done.includes(k) || (k !== "done" && current === "done" && !scan && s.last_scan_file);
+    steps.append(el("div", { class: "step" + (k === current ? " now" : isDone ? " done" : "") }, el("b", { text: `SCHRITT ${i + 1}` }), titles[k]));
+  });
+
+  const body = $("#scan-body");
+  // the running view updates in place; everything else only re-renders when its state changes
+  if (running) { LAST_SCAN_KEY = "running"; return renderRunning(body, job, s); }
+  const key = JSON.stringify([current, s.state, done, s.last_scan_file, job.kind, job.running, job.error, job.severity, (job.warnings || []).length]);
+  if (key === LAST_SCAN_KEY) return;
+  LAST_SCAN_KEY = key;
+  body.textContent = "";
+  if (s.state !== "connected" && !(current === "done" && s.last_scan_file)) {
+    body.append(el("div", { class: "empty" }, "Zuerst den Adapter verbinden. ", el("button", { class: "btn btn-red btn-small", onclick: () => show("cockpit"), text: "Zum Cockpit" })));
+    return;
+  }
+  if (!scan && current === "start") {
+    const notes = el("textarea", { id: "scan-notes", rows: 3, placeholder: "Was fällt dir auf? z. B. „ruckelt beim Beschleunigen ab 2000 U/min, viel Kurzstrecke“", maxlength: 500 });
+    body.append(el("div", { class: "card" },
+      el("h3", { text: "Neuer Komplett-Scan" }),
+      el("p", { class: "muted", text: `Alle ${s.sensor_count} gefundenen Sensoren werden in drei Phasen aufgezeichnet. Dazu Fehlercodes, Readiness, Freeze-Frame, VIN und Mode-06-Prüfergebnisse.` }),
+      el("label", { for: "scan-notes", text: "Symptome (optional)" }), notes,
+      el("div", { class: "row", style: "margin-top:14px" }, el("button", { class: "btn btn-red", onclick: async (e) => {
+        e.target.disabled = true; try { renderStatus(await api("/api/control/scan/start", { notes: notes.value.trim() || null })); } catch (err) { toast(err.message); e.target.disabled = false; }
+      }, text: "Scan starten" }))));
+    return;
+  }
+  if (scan && current !== "done") {
+    const ph = s.phases.find((p) => p.key === current);
+    const dur = el("select", { id: "phase-dur" }, [30, 45, 60, 90, 180, 300].map((n) => el("option", { value: n, selected: n === ph.duration, text: `${n} s` })));
+    const warm = current === "idle" ? el("div", { class: "msg small muted", id: "warm-hint" }) : null;
+    body.append(el("div", { class: "card phase-card" },
+      el("div", {}, el("h3", { text: `Phase: ${ph.title}` }), el("p", { text: ph.instructions }), warm,
+        current === "drive" ? el("p", { class: "msg sev-warning", text: "⚠ Während der Fahrt nicht bedienen. Phase vor dem Losfahren starten – sie läuft im Hintergrund." }) : null,
+        el("div", { class: "row", style: "margin-top:12px" },
+          el("div", {}, el("label", { for: "phase-dur", text: "Dauer" }), dur),
+          el("div", { style: "flex:0 0 auto" }, el("button", { class: "btn btn-red", onclick: async (e) => {
+            e.target.disabled = true; try { renderStatus(await api("/api/control/scan/phase", { phase: current, duration: Number(dur.value) })); } catch (err) { toast(err.message); e.target.disabled = false; }
+          }, text: "Phase starten" })),
+          el("div", { style: "flex:0 0 auto" }, el("button", { class: "btn btn-ghost", onclick: () => skipPhase(current), text: "Überspringen" })))),
+      el("div", {}, el("h3", { text: "Bisher" }), el("p", { class: "muted small", text: scan.phases_done.length ? `Aufgezeichnet: ${scan.phases_done.map((k) => s.phases.find((p) => p.key === k).title).join(", ")}` : "Noch keine Phase aufgezeichnet." }),
+        scan.dtcs.length ? el("p", {}, "Fehlercodes: ", ...scan.dtcs.map((d) => el("span", { class: "code", text: d.code + " " }))) : el("p", { class: "sev-info", text: "Keine Fehlercodes" }),
+        el("p", { class: "muted small", text: `Mode-06-Prüfergebnisse: ${scan.monitor_tests} · VIN: ${scan.vin || "–"}` }),
+        scan.phases_done.length ? el("button", { class: "btn btn-ghost btn-small", onclick: finishScan, text: "Scan jetzt abschließen" }) : null)));
+    if (warm) updateWarm();
+    if (job.kind === "phase" && job.warnings && job.warnings.length) body.append(el("ul", { class: "warnlist" }, job.warnings.map((w) => el("li", { text: w }))));
+    return;
+  }
+  if (scan && current === "done") {
+    body.append(el("div", { class: "card" }, el("h3", { text: "Alle Phasen aufgezeichnet" }), el("button", { class: "btn btn-red", onclick: finishScan, text: "Scan speichern & abschließen" })));
+    return;
+  }
+  renderDone(body, s, job);
+}
+async function skipPhase(k) { try { renderStatus(await api("/api/control/scan/skip", { phase: k })); } catch (e) { toast(e.message); } }
+async function finishScan() { try { await api("/api/control/scan/finish", {}); await refresh(); toast("Scan gespeichert."); } catch (e) { toast(e.message); } }
+async function updateWarm() {
+  const hint = $("#warm-hint"); if (!hint) return;
+  try {
+    const live = await api("/api/control/live"); const c = live.readings.COOLANT_TEMP;
+    if (!c) { hint.textContent = ""; return; }
+    hint.className = "msg small " + (c.value >= 75 ? "sev-info" : "sev-warning");
+    hint.textContent = c.value >= 75 ? `✓ Motor warm (${fmt(c.value)} °C)` : `Motor noch kalt: ${fmt(c.value)} °C – ideal ab 75 °C. Kalte Werte verfälschen die Diagnose.`;
+  } catch (_) {}
+}
+function renderRunning(body, job, s) {
+  let view = $("#run-view");
+  if (!view) {
+    body.textContent = "";
+    view = el("div", { class: "card phase-card", id: "run-view" },
+      el("div", {}, el("h3", { id: "run-title" }), el("div", { class: "big", id: "run-rpm", text: "–" }), el("div", { class: "muted", text: "U/min" }),
+        el("div", { class: "band", id: "run-band", hidden: true }, el("div", { class: "target", style: "left:33.3%;width:16.7%" }), el("div", { class: "mark", id: "run-mark", style: "left:0" })),
+        el("p", { class: "small muted", id: "run-band-hint", hidden: true, text: "Grün = Zielbereich ca. 2000–3000 U/min halten (Diesel eher 2000–2500)" })),
+      el("div", {}, el("p", { class: "muted", id: "run-meta" }), el("div", { class: "bar" }, el("i", { id: "run-bar" })),
+        el("div", { class: "row", style: "margin-top:14px" }, el("button", { class: "btn btn-ghost", onclick: async () => { try { await api("/api/control/scan/stop", {}); } catch (e) { toast(e.message); } }, text: "Phase beenden" }))));
+    body.append(view);
+  }
+  $("#run-title").textContent = `Läuft: ${job.title}`;
+  const rpm = job.live && job.live.RPM ? job.live.RPM.value : null;
+  $("#run-rpm").textContent = rpm === null ? "–" : fmt(rpm);
+  const revved = job.phase === "revved";
+  $("#run-band").hidden = !revved; $("#run-band-hint").hidden = !revved;
+  if (revved && rpm !== null) $("#run-mark").style.left = Math.max(0, Math.min(100, rpm / 6000 * 100)) + "%";
+  const pct = Math.min(100, (job.elapsed || 0) / (job.target || 1) * 100);
+  $("#run-bar").style.width = pct + "%";
+  $("#run-meta").textContent = `${fmt(job.elapsed || 0)} / ${fmt(job.target)} s · ${job.sweeps || 0} Durchläufe · ${job.channels || 0} Messkanäle`;
+}
+function renderDone(body, s, job) {
+  const file = s.last_scan_file;
+  const diag = job.kind === "diagnose";
+  const card = el("div", { class: "card" }, el("h3", { text: "Scan gespeichert" }), el("p", { class: "muted", text: file }));
+  const row = el("div", { class: "row" });
+  if (diag && job.running) row.append(el("p", { class: "msg", text: "Claude wertet alle Sensoren aus… (dauert meist 20–60 s)" }));
+  else {
+    row.append(el("div", { style: "flex:0 0 auto" }, el("button", { class: "btn btn-red", disabled: !s.api_key, onclick: () => startDiagnose(file), text: "KI-Diagnose starten" })));
+    row.append(el("div", { style: "flex:0 0 auto" }, el("a", { class: "btn btn-ghost", href: `/scans/${encodeURIComponent(file)}`, target: "_blank", rel: "noopener", text: "Bericht öffnen" })));
+    row.append(el("div", { style: "flex:0 0 auto" }, el("button", { class: "btn btn-ghost", onclick: async () => { try { renderStatus(await api("/api/control/scan/new", {})); } catch (e) { toast(e.message); } }, text: "Neuer Scan" })));
+  }
+  card.append(row);
+  if (!s.api_key) card.append(el("p", { class: "msg sev-warning", text: "Für die KI-Diagnose ANTHROPIC_API_KEY in der .env eintragen und open-mechanic serve neu starten." }));
+  if (diag && !job.running && job.error) card.append(el("p", { class: "msg err", text: job.error }));
+  if (diag && !job.running && !job.error && job.severity) card.append(el("p", { class: "msg" }, "Fertig: ", el("span", { class: "badge sev-" + job.severity, text: SEV[job.severity] || job.severity }), " – Bericht öffnen für Details."));
+  body.append(card);
+}
+async function startDiagnose(file) { try { renderStatus(await api("/api/control/diagnose", { file })); } catch (e) { toast(e.message); } }
+
+/* ---------- reports ---------- */
+async function loadReports() {
+  const box = $("#reports"); box.textContent = "Lade…";
+  try {
+    const scans = (await api("/api/scans")).reverse(); box.textContent = "";
+    if (!scans.length) { box.append(el("div", { class: "empty", text: "Noch keine Scans gespeichert." })); return; }
+    const rows = scans.map((sc) => el("tr", {},
+      el("td", { text: sc.created_at.replace("T", " ") }),
+      el("td", { text: sc.vehicle ? `${sc.vehicle.year} ${sc.vehicle.make} ${sc.vehicle.model}` : "–" }),
+      el("td", { text: sc.phases.length + " Phasen" }),
+      el("td", {}, sc.dtcs.length ? sc.dtcs.map((c) => el("span", { class: "code", text: c + " " })) : "–"),
+      el("td", {}, sc.severity ? el("span", { class: "badge sev-" + sc.severity, text: SEV[sc.severity] || sc.severity }) : el("span", { class: "muted", text: "–" })),
+      el("td", {}, el("a", { href: `/scans/${encodeURIComponent(sc.file)}`, target: "_blank", rel: "noopener", text: "Bericht" }), " · ",
+        el("a", { href: `/scans/${encodeURIComponent(sc.file)}/csv`, text: "CSV" }), " · ",
+        el("a", { href: "#", onclick: (e) => { e.preventDefault(); startDiagnose(sc.file).then(() => { show("scan"); }); }, text: sc.severity ? "neu diagnostizieren" : "diagnostizieren" }))));
+    box.append(el("div", { class: "card scroll" }, el("table", {}, el("tr", {}, ["Datum", "Fahrzeug", "Phasen", "Fehler", "Diagnose", ""].map((h) => el("th", { text: h }))), rows)));
+  } catch (e) { box.textContent = e.message; }
+}
+
+/* ---------- logbook ---------- */
+async function loadLogbook() {
+  const box = $("#logbook");
+  try {
+    const entries = (await api("/api/control/logbook")).reverse(); box.textContent = "";
+    if (!entries.length) { box.append(el("div", { class: "empty", text: "Noch keine Einträge. Wartungen helfen der KI bei der Einordnung." })); return; }
+    box.append(el("div", { class: "card scroll" }, el("table", {}, el("tr", {}, ["Datum", "km", "Eintrag", "Kosten"].map((h) => el("th", { text: h }))),
+      entries.map((e) => el("tr", {}, el("td", { text: e.date }), el("td", { text: e.km !== null ? fmt(e.km) : "" }), el("td", { text: e.text }), el("td", { text: e.cost !== null ? fmt(e.cost, 2) + " €" : "" }))))));
+  } catch (e) { box.textContent = e.message; }
+}
+$("#log-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const num = (id) => ($(id).value === "" ? null : Number($(id).value));
+  try {
+    await api("/api/control/logbook", { text: $("#log-text").value.trim(), km: num("#log-km"), date: $("#log-date").value || null, cost: num("#log-cost") });
+    $("#log-form").reset(); $("#log-msg").className = "msg ok"; $("#log-msg").textContent = "Eingetragen."; loadLogbook();
+  } catch (err) { $("#log-msg").className = "msg err"; $("#log-msg").textContent = err.message; }
+});
+
+/* ---------- settings ---------- */
+async function loadSettings() {
+  const p = STATUS && STATUS.profile;
+  if (p) { $("#p-year").value = p.year; $("#p-make").value = p.make; $("#p-model").value = p.model; $("#p-km").value = p.mileage ?? ""; }
+  const card = $("#ai-card"); card.textContent = "";
+  card.append(el("p", {}, "Status: ", el("strong", { class: STATUS && STATUS.api_key ? "sev-info" : "sev-warning", text: STATUS && STATUS.api_key ? "API-Schlüssel gefunden" : "Kein API-Schlüssel" })),
+    el("p", { class: "muted small", text: `Modell: ${STATUS ? STATUS.model : "–"}. Schlüssel und Modell stehen in der .env (ANTHROPIC_API_KEY, OM_SCAN_MODEL) – aus Sicherheitsgründen nicht über den Browser änderbar. Selbsttest im Terminal: open-mechanic check` }));
+}
+$("#profile-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  try {
+    await api("/api/control/profile", { year: Number($("#p-year").value), make: $("#p-make").value.trim(), model: $("#p-model").value.trim(), mileage: $("#p-km").value === "" ? null : Number($("#p-km").value) });
+    $("#profile-msg").className = "msg ok"; $("#profile-msg").textContent = "Gespeichert."; refresh();
+  } catch (err) { $("#profile-msg").className = "msg err"; $("#profile-msg").textContent = err.message; }
+});
+
+/* ---------- boot ---------- */
+buildGauges();
+refresh();
+setInterval(refresh, 1000);
+setInterval(() => { if (VIEW === "scan") updateWarm(); }, 5000);
+</script>
+</body>
+</html>

@@ -1,0 +1,429 @@
+"""Control endpoints for the web cockpit: connect, live gauges, guided scan, diagnosis.
+
+One :class:`ControlSession` owns the adapter connection. python-obd is not
+thread-safe, so every bus access goes through ``session.lock``; long jobs
+(connecting, a scan phase, the AI diagnosis) run in a background thread and
+report progress through ``session.job``, which the browser polls.
+"""
+
+from __future__ import annotations
+
+import os
+import threading
+import time
+from collections import Counter
+from collections.abc import Callable
+from dataclasses import asdict
+from typing import Any
+
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, Field
+
+from open_mechanic.connection import OBDConnection, probe_wifi_adapters, scan_ports
+from open_mechanic.dtc import DTCReader
+from open_mechanic.dtc_texts import german_text, load_dtc_texts
+from open_mechanic.fullscan import PHASES, ScanReport, run_phase, save_scan
+from open_mechanic.local_store import (
+    VehicleProfile,
+    load_vehicle_profile,
+    save_vehicle_profile,
+)
+from open_mechanic.logbook import add_entry, load_logbook
+from open_mechanic.pid_packs import load_packs
+from open_mechanic.sensors import SensorDef, discover_sensors, label_for, read_all
+from open_mechanic.settings import load_settings
+
+GAUGE_SENSORS: tuple[str, ...] = (
+    "RPM",
+    "SPEED",
+    "COOLANT_TEMP",
+    "CONTROL_MODULE_VOLTAGE",
+    "ENGINE_LOAD",
+    "BOOST_PRESSURE",
+    "DPF_BANK1",
+)
+# flattened channel names shown on the cockpit gauges
+LIVE_CHANNELS: frozenset[str] = frozenset(
+    {
+        "RPM",
+        "SPEED",
+        "COOLANT_TEMP",
+        "CONTROL_MODULE_VOLTAGE",
+        "ENGINE_LOAD",
+        "BOOST_PRESSURE_ACTUAL_A",
+        "BOOST_PRESSURE_COMMANDED_A",
+        "DPF_BANK1_DELTA",
+    }
+)
+Runner = Callable[[Callable[[], None]], None]
+
+
+def _gauge_payload(readings: dict[str, Any]) -> dict[str, Any]:
+    return {
+        name: {"value": r.value, "unit": r.unit, "label": label_for(name)}
+        for name, r in readings.items()
+        if name in LIVE_CHANNELS
+    }
+
+
+def _thread_runner(job: Callable[[], None]) -> None:
+    threading.Thread(target=job, daemon=True).start()
+
+
+class _StopPhase(KeyboardInterrupt):
+    """Raised from the sweep callback to end a phase early (run_phase keeps the data)."""
+
+
+class ControlSession:
+    def __init__(
+        self, runner: Runner | None = None, engine_factory: Callable[[], Any] | None = None
+    ):
+        self.lock = threading.RLock()
+        self.runner = runner or _thread_runner
+        self.engine_factory = engine_factory
+        self.connection: OBDConnection | None = None
+        self.sensors: list[SensorDef] = []
+        self.state = "disconnected"
+        self.message = ""
+        self.scan: ScanReport | None = None
+        self.last_scan_file: str | None = None
+        self.stop_requested = False
+        self.skipped: list[str] = []
+        self.job: dict[str, Any] = {"kind": None, "running": False}
+
+    # --- helpers ------------------------------------------------------------------------
+    def _raw(self) -> Any:
+        if self.connection is None or self.state != "connected":
+            raise HTTPException(status_code=409, detail="Nicht verbunden")
+        return self.connection.get_connection()
+
+    def _ensure_idle(self) -> None:
+        if self.job.get("running"):
+            raise HTTPException(status_code=409, detail="Es läuft bereits ein Vorgang")
+
+    def _start(self, kind: str, work: Callable[[], None], **extra: Any) -> None:
+        self._ensure_idle()
+        self.job = {"kind": kind, "running": True, "error": None, "started": time.time(), **extra}
+
+        def wrapped() -> None:
+            try:
+                work()
+            except Exception as exc:
+                self.job["error"] = str(exc)
+            finally:
+                self.job["running"] = False
+
+        self.runner(wrapped)
+
+    # --- connection ---------------------------------------------------------------------
+    def connect(self, port: str | None) -> None:
+        def work() -> None:
+            self.state, self.message = "connecting", "Verbinde mit dem Adapter..."
+            connection = OBDConnection(port=port or None, max_retries=1)
+            with self.lock:
+                if not connection.connect():
+                    self.state = "error"
+                    self.message = (
+                        f"Keine Verbindung über {connection.get_port()} - Zündung an? "
+                        "Adapter bzw. WLAN verbunden?"
+                    )
+                    return
+                self.connection = connection
+                self.message = "Suche alle unterstützten Sensoren..."
+                self.sensors = discover_sensors(connection.get_connection(), load_packs())
+            self.state = "connected"
+            self.message = f"{len(self.sensors)} Sensoren gefunden"
+
+        self._start("connect", work)
+
+    def disconnect(self) -> None:
+        self._ensure_idle()
+        with self.lock:
+            if self.connection is not None:
+                self.connection.disconnect()
+            self.connection = None
+            self.sensors = []
+            self.scan = None
+            self.state, self.message = "disconnected", ""
+
+    def status(self) -> dict[str, Any]:
+        raw = (
+            self.connection.get_connection()
+            if self.connection and self.state == "connected"
+            else None
+        )
+        profile = load_vehicle_profile()
+        return {
+            "state": self.state,
+            "message": self.message,
+            "port": self.connection.get_port() if self.connection else None,
+            "protocol": raw.protocol_name() if raw is not None else None,
+            "sensor_count": len(self.sensors),
+            "sensor_sources": dict(Counter(s.source for s in self.sensors)),
+            "job": dict(self.job),
+            "scan": self._scan_summary(),
+            "last_scan_file": self.last_scan_file,
+            "profile": asdict(profile) if profile else None,
+            "api_key": bool(os.getenv("ANTHROPIC_API_KEY")),
+            "model": load_settings().model,
+            "phases": [
+                {
+                    "key": p.key,
+                    "title": p.title,
+                    "instructions": p.instructions,
+                    "duration": p.default_duration,
+                }
+                for p in PHASES.values()
+            ],
+        }
+
+    def _scan_summary(self) -> dict[str, Any] | None:
+        if self.scan is None:
+            return None
+        return {
+            "phases_done": [p.phase for p in self.scan.phases],
+            "skipped": list(self.skipped),
+            "dtcs": self.scan.dtcs,
+            "vin": self.scan.vin,
+            "monitor_tests": len(self.scan.monitor_tests),
+            "file": self.scan.path.name if self.scan.path else None,
+        }
+
+    # --- live data ----------------------------------------------------------------------
+    def live(self) -> dict[str, Any]:
+        if self.job.get("running") and self.job.get("kind") == "phase":
+            return {"readings": self.job.get("live", {}), "source": "scan"}
+        raw = self._raw()
+        gauges = [s for s in self.sensors if s.name in GAUGE_SENSORS]
+        with self.lock:
+            readings = read_all(raw, gauges)
+        return {"readings": _gauge_payload(readings), "source": "live"}
+
+    def read_codes(self) -> list[dict[str, Any]]:
+        self._raw()
+        self._ensure_idle()
+        assert self.connection is not None
+        with self.lock:
+            dtcs = DTCReader(self.connection).get_dtcs()
+        texts = load_dtc_texts()
+        return [asdict(dtc) | {"meaning": german_text(dtc.code, None, texts)} for dtc in dtcs]
+
+    # --- scan ---------------------------------------------------------------------------
+    def start_scan(self, notes: str | None) -> None:
+        from open_mechanic.scan_cli import build_scan_report
+
+        raw = self._raw()
+        self._ensure_idle()
+        assert self.connection is not None
+        with self.lock:
+            self.skipped = []
+            self.scan = build_scan_report(
+                self.connection, raw, self.sensors, load_vehicle_profile(), notes
+            )
+        save_scan(self.scan)
+
+    def run_phase(self, phase_key: str, duration: float | None) -> None:
+        if phase_key not in PHASES:
+            raise HTTPException(status_code=422, detail=f"Unbekannte Phase {phase_key}")
+        if self.scan is None:
+            raise HTTPException(status_code=409, detail="Erst einen Scan starten")
+        raw = self._raw()
+        scan = self.scan
+        target = duration if duration is not None else PHASES[phase_key].default_duration
+        self.stop_requested = False
+
+        def on_sweep(sweeps: int, readings: dict[str, Any]) -> None:
+            self.job["sweeps"] = sweeps
+            self.job["elapsed"] = round(time.time() - self.job["started"], 1)
+            self.job["live"] = _gauge_payload(readings)
+            self.job["channels"] = len(readings)
+            if self.stop_requested:
+                raise _StopPhase
+
+        def work() -> None:
+            with self.lock:
+                result = run_phase(
+                    raw, self.sensors, phase_key, target, on_sweep=on_sweep, min_interval=0.2
+                )
+            scan.phases = [p for p in scan.phases if p.phase != phase_key] + [result]
+            save_scan(scan)
+            self.job["warnings"] = result.warnings
+            self.job["sweeps"] = result.sweeps
+
+        self._start(
+            "phase",
+            work,
+            phase=phase_key,
+            title=PHASES[phase_key].title,
+            target=target,
+            sweeps=0,
+            elapsed=0.0,
+        )
+
+    def skip_phase(self, phase_key: str) -> None:
+        if self.scan is None:
+            raise HTTPException(status_code=409, detail="Kein aktiver Scan")
+        if phase_key not in PHASES:
+            raise HTTPException(status_code=422, detail=f"Unbekannte Phase {phase_key}")
+        if phase_key not in self.skipped:
+            self.skipped.append(phase_key)
+
+    def stop_phase(self) -> None:
+        self.stop_requested = True
+
+    def finish_scan(self) -> str | None:
+        self._ensure_idle()
+        if self.scan is None:
+            raise HTTPException(status_code=409, detail="Kein aktiver Scan")
+        path = save_scan(self.scan)
+        self.last_scan_file = path.name
+        self.scan = None
+        return path.name
+
+    # --- diagnosis ----------------------------------------------------------------------
+    def diagnose(self, file: str | None) -> None:
+        from open_mechanic.ai.scan_diagnose import ScanDiagnosticEngine
+        from open_mechanic.api.web import _scan_path
+        from open_mechanic.dtc_texts import remember_dtc_texts
+        from open_mechanic.fullscan import latest_scan, load_scan
+        from open_mechanic.scan_cli import trend_for
+
+        path = _scan_path(file) if file else latest_scan()
+        if path is None:
+            raise HTTPException(status_code=404, detail="Noch kein Scan vorhanden")
+
+        def work() -> None:
+            report = load_scan(path)
+            engine = self.engine_factory() if self.engine_factory else ScanDiagnosticEngine()
+            diagnosis = engine.diagnose(report, trend=trend_for(report))
+            report.diagnosis = asdict(diagnosis)
+            save_scan(report)
+            if diagnosis.dtc_explanations:
+                remember_dtc_texts(diagnosis.dtc_explanations)
+            self.job["file"] = path.name
+            self.job["severity"] = diagnosis.severity
+
+        self._start("diagnose", work, file=path.name)
+
+
+# --- HTTP layer ---------------------------------------------------------------------------
+class ConnectRequest(BaseModel):
+    port: str | None = None
+
+
+class ScanStartRequest(BaseModel):
+    notes: str | None = None
+
+
+class PhaseRequest(BaseModel):
+    phase: str
+    duration: float | None = Field(default=None, ge=1, le=1800)
+
+
+class DiagnoseRequest(BaseModel):
+    file: str | None = None
+
+
+class ProfileRequest(BaseModel):
+    year: int = Field(ge=1980, le=2100)
+    make: str = Field(min_length=1, max_length=60)
+    model: str = Field(min_length=1, max_length=80)
+    mileage: int | None = Field(default=None, ge=0, le=3_000_000)
+
+
+class LogbookRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=300)
+    km: int | None = Field(default=None, ge=0)
+    date: str | None = None
+    cost: float | None = Field(default=None, ge=0)
+
+
+def build_router(session: ControlSession) -> APIRouter:
+    router = APIRouter(prefix="/api/control")
+
+    @router.get("/status")
+    def status() -> dict[str, Any]:
+        return session.status()
+
+    @router.get("/adapters")
+    def adapters() -> dict[str, Any]:
+        return {"usb": scan_ports(), "wifi": probe_wifi_adapters()}
+
+    @router.post("/connect")
+    def connect(request: ConnectRequest) -> dict[str, Any]:
+        session.connect(request.port)
+        return session.status()
+
+    @router.post("/disconnect")
+    def disconnect() -> dict[str, Any]:
+        session.disconnect()
+        return session.status()
+
+    @router.get("/live")
+    def live() -> dict[str, Any]:
+        return session.live()
+
+    @router.get("/codes")
+    def codes() -> list[dict[str, Any]]:
+        return session.read_codes()
+
+    @router.post("/scan/start")
+    def scan_start(request: ScanStartRequest) -> dict[str, Any]:
+        session.start_scan(request.notes)
+        return session.status()
+
+    @router.post("/scan/phase")
+    def scan_phase(request: PhaseRequest) -> dict[str, Any]:
+        session.run_phase(request.phase, request.duration)
+        return session.status()
+
+    @router.post("/scan/skip")
+    def scan_skip(request: PhaseRequest) -> dict[str, Any]:
+        session.skip_phase(request.phase)
+        return session.status()
+
+    @router.post("/scan/stop")
+    def scan_stop() -> dict[str, Any]:
+        session.stop_phase()
+        return session.status()
+
+    @router.post("/scan/finish")
+    def scan_finish() -> dict[str, Any]:
+        return {"file": session.finish_scan()}
+
+    @router.post("/scan/new")
+    def scan_new() -> dict[str, Any]:
+        session.last_scan_file = None
+        return session.status()
+
+    @router.post("/diagnose")
+    def diagnose(request: DiagnoseRequest) -> dict[str, Any]:
+        session.diagnose(request.file)
+        return session.status()
+
+    @router.get("/profile")
+    def get_profile() -> dict[str, Any] | None:
+        profile = load_vehicle_profile()
+        return asdict(profile) if profile else None
+
+    @router.post("/profile")
+    def set_profile(request: ProfileRequest) -> dict[str, Any]:
+        profile = VehicleProfile(
+            request.year, request.make.strip(), request.model.strip(), request.mileage
+        )
+        save_vehicle_profile(profile)
+        return asdict(profile)
+
+    @router.get("/logbook")
+    def logbook() -> list[dict[str, Any]]:
+        return [asdict(entry) for entry in load_logbook()]
+
+    @router.post("/logbook")
+    def add_logbook(request: LogbookRequest) -> dict[str, Any]:
+        try:
+            entry = add_entry(request.text, request.km, request.date, request.cost)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail="Datum bitte als JJJJ-MM-TT") from exc
+        return asdict(entry)
+
+    return router

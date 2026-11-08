@@ -110,7 +110,7 @@ def test_report_and_web_show_trends() -> None:
     assert "Verlauf über alle Scans" not in render_report(reports[1])
 
     client = TestClient(create_app())
-    assert "Verlauf über alle Scans" in client.get("/").text
+    assert "Verlauf über alle Scans" in client.get("/scans").text
     assert "Verlauf über alle Scans" in client.get("/scans/scan-1.json").text
 
 

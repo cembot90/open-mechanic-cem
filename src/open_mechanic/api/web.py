@@ -1,12 +1,14 @@
-"""Local web UI: browse saved scans, open reports, download CSV.
+"""Local web UI: the cockpit page plus saved scans, reports and CSV downloads.
 
-Served by ``open-mechanic serve`` on 127.0.0.1 only. Read-only: it never talks
-to the car and never calls Claude - it shows what is already saved.
+Served by ``open-mechanic serve`` on 127.0.0.1 only. The cockpit drives the car
+through the control API (``api/control.py``); the pages here only show what is
+already saved.
 """
 
 from __future__ import annotations
 
 from html import escape
+from importlib import resources
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException
@@ -44,6 +46,16 @@ def _page(title: str, body: str) -> str:
 
 
 @router.get("/", response_class=HTMLResponse)
+def cockpit() -> str:
+    """The interactive web cockpit (single self-contained page, no external assets)."""
+    return (
+        resources.files("open_mechanic.api")
+        .joinpath("static/cockpit.html")
+        .read_text(encoding="utf-8")
+    )
+
+
+@router.get("/scans", response_class=HTMLResponse)
 def index() -> str:
     rows: list[str] = []
     reports = []
