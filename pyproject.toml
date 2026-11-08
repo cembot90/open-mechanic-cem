@@ -39,6 +39,10 @@ dev = [
     "pytest-cov>=4.0.0",
     "ruff>=0.1.0",
     "mypy>=1.0.0",
+    "mcp>=2.3.0",
+]
+mcp = [
+    "mcp>=2.3.0",
 ]
 api = [
     "fastapi>=0.100.0",
@@ -47,6 +51,7 @@ api = [
 
 [project.scripts]
 open-mechanic = "open_mechanic.__main__:main"
+open-mechanic-mcp = "open_mechanic.mcp_server:main"
 
 [project.urls]
 Homepage = "https://github.com/speed785/open-mechanic"

@@ -154,7 +154,50 @@ Sensoren, auf die das Auto nicht antwortet, werden einfach übersprungen.
 
 ---
 
-## 6. Fehlersuche
+## 6. Verlauf, Bericht für die Werkstatt, Claude-App
+
+**Verlauf / Verschleiß:** Mach z. B. alle paar Wochen einen Scan. Dann zeigt
+
+```bash
+open-mechanic compare
+```
+
+was sich verändert hat (z. B. DPF-Differenzdruck +40 %). Bei `open-mechanic diagnose` wird
+der vorherige Scan desselben Autos automatisch mitgeschickt, sodass Claude Trends erkennt.
+
+**HTML-Bericht** (zum Ansehen oder für die Werkstatt, hell und dunkel):
+
+```bash
+open-mechanic report --open
+```
+
+**In der Claude-Desktop-App nutzen (MCP):**
+
+```bash
+pip install -e ".[mcp]"
+```
+
+Dann in `~/Library/Application Support/Claude/claude_desktop_config.json` eintragen
+(Pfade anpassen) und die Claude-App neu starten:
+
+```json
+{
+  "mcpServers": {
+    "open-mechanic": {
+      "command": "/Users/DU/open-mechanic/.venv/bin/open-mechanic-mcp",
+      "env": { "OM_DATA_DIR": "/Users/DU/open-mechanic" }
+    }
+  }
+}
+```
+
+Danach kannst du in der Claude-App fragen, z. B. „Wie hat sich mein DPF seit dem letzten
+Scan entwickelt?“ oder – am Auto – „Lies jetzt die Fehlercodes“. Alle Werkzeuge sind
+nur lesend.
+
+---
+
+## 7. Fehlersuche
 
 | Problem | Lösung |
 |---|---|
@@ -166,7 +209,7 @@ Sensoren, auf die das Auto nicht antwortet, werden einfach übersprungen.
 
 ---
 
-## 7. Lizenz-Hinweis
+## 8. Lizenz-Hinweis
 
 open-mechanic steht unter der MIT-Lizenz (Original: speed785/open-mechanic). Private Nutzung
 und Weiterentwicklung sind erlaubt; bei Weitergabe den `LICENSE`-Text beilegen.
