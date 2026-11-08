@@ -123,6 +123,16 @@ def scan_report(name: str) -> str:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+@router.get("/scans/{name}/werkstatt", response_class=HTMLResponse)
+def scan_workshop(name: str) -> str:
+    from open_mechanic.workshop import render_workshop
+
+    try:
+        return render_workshop(load_scan(_scan_path(name)))
+    except ScanFileError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 @router.get("/scans/{name}/csv", response_class=PlainTextResponse)
 def scan_csv(name: str) -> PlainTextResponse:
     path = _scan_path(name)

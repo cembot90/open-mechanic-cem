@@ -171,6 +171,9 @@ def add_scan_parsers(subparsers: Any, add_connection_args: Any) -> None:
     report.add_argument("--file", type=Path, default=None, help="Scan-Datei (Standard: letzter)")
     report.add_argument("--out", type=Path, default=None, help="Ziel-HTML")
     report.add_argument("--open", action="store_true", help="Bericht danach im Browser öffnen")
+    report.add_argument(
+        "--werkstatt", action="store_true", help="Druckbare Werkstatt-Unterlagen statt Bericht"
+    )
 
     compare = subparsers.add_parser("compare", help="Zwei Scans vergleichen (Trend/Verschleiß)")
     compare.add_argument(
@@ -642,8 +645,14 @@ def run_report(args: argparse.Namespace, console: Console) -> int:
     except ScanFileError as exc:
         console.print(f"[red]{exc}[/red]")
         return 1
-    out = getattr(args, "out", None) or path.with_suffix(".html")
-    out.write_text(render_report(report, load_all_scans()), encoding="utf-8")
+    if getattr(args, "werkstatt", False):
+        from open_mechanic.workshop import render_workshop
+
+        out = getattr(args, "out", None) or path.with_name(path.stem + "-werkstatt.html")
+        out.write_text(render_workshop(report), encoding="utf-8")
+    else:
+        out = getattr(args, "out", None) or path.with_suffix(".html")
+        out.write_text(render_report(report, load_all_scans()), encoding="utf-8")
     console.print(f"[green]Bericht geschrieben:[/green] {out}")
     if getattr(args, "open", False):
         import webbrowser

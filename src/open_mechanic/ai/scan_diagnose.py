@@ -73,6 +73,9 @@ DIAGNOSIS_SCHEMA: dict[str, Any] = {
         "diy_difficulty": {"type": "string", "enum": DIFFICULTIES},
         "urgency": {"type": "string", "enum": URGENCIES},
         "recommended_follow_up": {"type": "array", "items": {"type": "string"}},
+        "workshop_questions": {"type": "array", "items": {"type": "string"}},
+        "workshop_checks": {"type": "array", "items": {"type": "string"}},
+        "verify_before_replacing": {"type": "array", "items": {"type": "string"}},
         "data_quality_notes": {"type": "array", "items": {"type": "string"}},
         "dtc_explanations": {
             "type": "array",
@@ -98,6 +101,9 @@ DIAGNOSIS_SCHEMA: dict[str, Any] = {
         "recommended_follow_up",
         "data_quality_notes",
         "dtc_explanations",
+        "workshop_questions",
+        "workshop_checks",
+        "verify_before_replacing",
     ],
     "additionalProperties": False,
 }
@@ -132,6 +138,9 @@ class ScanDiagnosis:
     created_at: str = field(default_factory=lambda: datetime.now().isoformat(timespec="seconds"))
     disclaimer: str = DISCLAIMER_DE
     dtc_explanations: list[dict[str, str]] = field(default_factory=list)
+    workshop_questions: list[str] = field(default_factory=list)
+    workshop_checks: list[str] = field(default_factory=list)
+    verify_before_replacing: list[str] = field(default_factory=list)
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> ScanDiagnosis:
@@ -176,6 +185,12 @@ next_service | monitor.
 - notable_readings[].assessment: normal | auffaellig | kritisch. \
 Nutze die Sensor-Namen aus den Daten.
 - Mindestens zwei likely_causes und zwei repair_steps, sofern es einen Befund gibt.
+- Für den Werkstattbesuch (kurz, konkret, für Laien formuliert):
+  workshop_questions: 3-6 Fragen, die der Besitzer der Werkstatt stellen sollte;
+  workshop_checks: Prüfungen/Messungen, um die er die Werkstatt bitten sollte (z. B. Differenzdruck \
+mit Werkstatt-Tester gegenprüfen, Rauchtest Ansaugtrakt);
+  verify_before_replacing: teure Teile, die erst nach einer Prüfung getauscht werden sollten \
+(z. B. "DPF erst nach Differenzdruckmessung und versuchter Regeneration tauschen").
 - dtc_explanations: für JEDEN gemeldeten Fehlercode eine kurze Bedeutung in der Ausgabesprache \
 (SAE-Standardbedeutung; bei herstellerspezifischen Codes die Bedeutung für diese Marke, \
 falls bekannt, sonst "herstellerspezifisch"). Leere Liste, wenn keine Codes.

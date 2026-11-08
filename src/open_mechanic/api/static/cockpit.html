@@ -673,6 +673,7 @@ function renderDone(body, s, job) {
   else {
     row.append(el("div", { style: "flex:0 0 auto" }, el("button", { class: "btn btn-red", disabled: !s.api_key, onclick: () => startDiagnose(file), text: "KI-Diagnose starten" })));
     row.append(el("div", { style: "flex:0 0 auto" }, el("a", { class: "btn btn-ghost", href: `/scans/${encodeURIComponent(file)}`, target: "_blank", rel: "noopener", text: "Bericht öffnen" })));
+    row.append(el("div", { style: "flex:0 0 auto" }, el("a", { class: "btn btn-ghost", href: `/scans/${encodeURIComponent(file)}/werkstatt`, target: "_blank", rel: "noopener", text: "Werkstatt-Unterlagen" })));
     row.append(el("div", { style: "flex:0 0 auto" }, el("button", { class: "btn btn-ghost", onclick: async () => { try { renderStatus(await api("/api/control/scan/new", {})); } catch (e) { toast(e.message); } }, text: "Neuer Scan" })));
   }
   card.append(row);
@@ -733,6 +734,7 @@ async function loadReports() {
       el("td", {}, sc.dtcs.length ? sc.dtcs.map((c) => el("span", { class: "code", text: c + " " })) : "–"),
       el("td", {}, sc.severity ? el("span", { class: "badge sev-" + sc.severity, text: SEV[sc.severity] || sc.severity }) : el("span", { class: "muted", text: "–" })),
       el("td", {}, el("a", { href: `/scans/${encodeURIComponent(sc.file)}`, target: "_blank", rel: "noopener", text: "Bericht" }), " · ",
+        el("a", { href: `/scans/${encodeURIComponent(sc.file)}/werkstatt`, target: "_blank", rel: "noopener", text: "Werkstatt" }), " · ",
         el("a", { href: `/scans/${encodeURIComponent(sc.file)}/csv`, text: "CSV" }), " · ",
         el("a", { href: "#", onclick: (e) => { e.preventDefault(); startDiagnose(sc.file).then(() => { show("scan"); }); }, text: sc.severity ? "neu diagnostizieren" : "diagnostizieren" }))));
     box.append(el("div", { class: "card scroll" }, el("table", {}, el("tr", {}, ["Datum", "Fahrzeug", "Phasen", "Fehler", "Diagnose", ""].map((h) => el("th", { text: h }))), rows)));
