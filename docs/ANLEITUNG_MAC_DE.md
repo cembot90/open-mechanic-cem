@@ -33,6 +33,19 @@ Alles andere ist optional (Sprache, Einheiten, Währung, Modell – siehe `.env.
 
 ---
 
+### Selbsttest
+
+```bash
+open-mechanic check                 # Python, Pakete, Claude-API-Schlüssel, USB/WLAN-Adapter
+open-mechanic check --live          # zusätzlich am Auto: Drehzahl + Spannung lesen
+open-mechanic check --ble           # zusätzlich Bluetooth-LE-Adapter suchen
+```
+
+Der API-Test nutzt einen kostenlosen Token-Zähl-Aufruf. Er prüft Schlüssel, Modell und das
+Diagnose-Schema direkt bei Anthropic, ohne eine kostenpflichtige Antwort zu erzeugen.
+
+---
+
 ## 2. Adapter verbinden
 
 open-mechanic sucht den Adapter automatisch in dieser Reihenfolge:
@@ -105,6 +118,7 @@ open-mechanic scan --phases idle,revved              # ohne Fahrt
 open-mechanic scan --duration 60 --drive-duration 300
 open-mechanic scan --notes "ruckelt beim Beschleunigen ab 2000 U/min"
 open-mechanic scan --no-ai                           # nur aufzeichnen
+open-mechanic scan --warmup                          # vor dem Leerlauf auf warmen Motor warten
 open-mechanic scan --port sim://dpf --yes            # Demo ohne Auto
 ```
 
@@ -151,6 +165,12 @@ So fügst du sie hinzu:
    - `formula`: Rechenformel aus den Antwort-Bytes `A`, `B`, `C`, … – erlaubt sind
      `+ - * / // % & | << >>`, Klammern und `min`, `max`, `abs`, `signed8`, `signed16`
    - `unit`: Einheit für die Anzeige
+   Zum Ausprobieren einer PID (z. B. aus einem Forum) – zeigt die Rohbytes und rechnet die Formel:
+
+   ```bash
+   open-mechanic pid-test --pid 114F --formula "(A*256+B)/100"
+   open-mechanic pid-test --header 7E1 --pid 1940            # anderes Steuergerät
+   ```
 3. Beim nächsten `open-mechanic scan` werden die Sensoren automatisch getestet und – wenn das
    Auto antwortet – mit ausgelesen und an Claude übergeben.
 

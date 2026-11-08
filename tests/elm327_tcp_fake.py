@@ -41,6 +41,9 @@ MODE01: dict[int, list[int]] = {
 }
 DTC_STORED = [0x20, 0x02]  # P2002
 
+# Mode 22 (manufacturer specific) PID -> data bytes, e.g. a soot mass of 0x1234/100 = 46.6 g
+MODE22: dict[str, list[int]] = {"F40C": [0x12, 0x34]}
+
 # Mode 06 MID -> 9-byte test blocks (MID, TID, UAS id, value, min, max); UAS 0x01 = raw count
 MODE06: dict[int, list[int]] = {
     0x21: [0x21, 0x80, 0x01, *_u16(31), *_u16(0), *_u16(60)],  # catalyst B1: ok
@@ -98,6 +101,9 @@ def respond(command: str) -> list[str]:
         if mid in MODE06:
             return _frames([0x46, *MODE06[mid]])
         return ["NO DATA"]
+    if cmd.startswith("22") and cmd[2:] in MODE22:
+        pid = cmd[2:]
+        return _frames([0x62, int(pid[:2], 16), int(pid[2:], 16), *MODE22[pid]])
     if cmd == "03":
         return _frames([0x43, 0x01, *DTC_STORED])
     if cmd == "07":

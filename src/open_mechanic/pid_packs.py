@@ -205,3 +205,26 @@ def load_packs(directory: Path | None = None) -> list[PackSensor]:
         except (OSError, json.JSONDecodeError, PackError) as exc:
             logger.warning("Skipping sensor pack %s: %s", path, exc)
     return sensors
+
+
+def raw_command(header: str, mode: str, pid: str) -> OBDCommand:
+    """A command returning the raw data bytes after the response header - for pid-test."""
+    prefix_len = 1 + len(pid) // 2
+
+    def decoder(messages: list[Any]) -> bytes:
+        return bytes(messages[0].data[prefix_len:])
+
+    return OBDCommand(
+        f"RAW_{mode}{pid}".upper(),
+        "Raw PID probe",
+        f"{mode}{pid}".upper().encode(),
+        0,
+        decoder,
+        ECU.ALL,
+        False,
+        header.upper().encode(),
+    )
+
+
+def byte_variables(data: bytes) -> dict[str, float]:
+    return {_BYTE_NAMES[i]: float(b) for i, b in enumerate(data[:26])}

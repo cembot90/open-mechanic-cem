@@ -31,10 +31,12 @@ from open_mechanic.reader import SENSOR_COMMANDS, SensorPoller, SensorValue
 from open_mechanic.scan_cli import (
     add_scan_parsers,
     run_ble_scan,
+    run_check,
     run_compare,
     run_diagnose,
     run_export,
     run_list_scans,
+    run_pid_test,
     run_report,
     run_scan,
 )
@@ -215,6 +217,10 @@ def main(argv: list[str] | None = None) -> int:
         return run_report(args, console)
     if args.command == "ble-scan":
         return run_ble_scan(args, console)
+    if args.command == "check":
+        return run_check(args, console)
+    if args.command == "pid-test":
+        return run_pid_test(args, console)
 
     return run_direct_tool(args.command, args, console)
 

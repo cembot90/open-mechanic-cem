@@ -100,6 +100,9 @@ def add_scan_parsers(subparsers: Any, add_connection_args: Any) -> None:
     scan.add_argument("--notes", default=None, help="Symptome in eigenen Worten")
     scan.add_argument("--no-ai", action="store_true", help="Nur aufzeichnen, nicht auswerten")
     scan.add_argument("--yes", action="store_true", help="Phasen ohne Nachfrage starten")
+    scan.add_argument(
+        "--warmup", action="store_true", help="Vor dem Leerlauf automatisch auf warmen Motor warten"
+    )
 
     diagnose = subparsers.add_parser("diagnose", help="Gespeicherten Scan mit Claude auswerten")
     diagnose.add_argument("--file", type=Path, default=None, help="Scan-Datei (Standard: letzter)")
@@ -109,6 +112,21 @@ def add_scan_parsers(subparsers: Any, add_connection_args: Any) -> None:
     )
 
     subparsers.add_parser("scans", help="Gespeicherte Scans auflisten")
+
+    check = subparsers.add_parser("check", help="Selbsttest: Python, Pakete, Claude API, Adapter")
+    check.add_argument("--port", default=None, help="Adapter für --live (sonst automatisch)")
+    check.add_argument("--live", action="store_true", help="Zusätzlich Drehzahl/Spannung auslesen")
+    check.add_argument("--ble", action="store_true", help="Auch nach Bluetooth-LE-Adaptern suchen")
+    check.add_argument("--no-api", action="store_true", help="Claude API nicht prüfen")
+
+    pid_test = subparsers.add_parser(
+        "pid-test", help="Herstellerspezifische PID roh abfragen (für Sensor-Pakete)"
+    )
+    add_connection_args(pid_test)
+    pid_test.add_argument("--pid", required=True, help="PID in Hex, z. B. F40C")
+    pid_test.add_argument("--mode", default="22", help="Modus in Hex (Standard 22)")
+    pid_test.add_argument("--header", default="7E0", help="Steuergerät-Header (Standard 7E0)")
+    pid_test.add_argument("--formula", default=None, help="Formel testen, z. B. (A*256+B)/100")
 
     ble_scan = subparsers.add_parser("ble-scan", help="Bluetooth-LE-OBD-Adapter in der Nähe suchen")
     ble_scan.add_argument("--timeout", type=float, default=8.0, help="Suchdauer in Sekunden")
@@ -259,6 +277,23 @@ def run_scan(args: argparse.Namespace, console: Console, profile: VehicleProfile
                 else getattr(args, "duration", None)
             )
             seconds = duration if duration is not None else phase.default_duration
+            if phase_key == "idle":
+                coolant = _coolant(raw)
+                if coolant is not None and coolant < WARM_COOLANT:
+                    console.print(
+                        f"[yellow]Motor ist noch kalt ({coolant:.0f} °C). Kalte Werte verfälschen "
+                        "die Diagnose.[/yellow]"
+                    )
+                    wait = getattr(args, "warmup", False)
+                    if not wait and not getattr(args, "yes", False):
+                        wait = (
+                            Prompt.ask("w = warten bis warm, Enter = trotzdem", default="")
+                            .strip()
+                            .lower()
+                            == "w"
+                        )
+                    if wait:
+                        wait_for_warmup(raw, console)
             console.print(
                 Panel(
                     f"{phase.instructions}\n\n[dim]Dauer: ca. {seconds:.0f} s[/dim]",
@@ -585,4 +620,125 @@ def run_ble_scan(args: argparse.Namespace, console: Console) -> int:
         table.add_row(name, address, "[green]wahrscheinlich[/green]" if obd_like else "")
     console.print(table)
     console.print('[dim]Verbinden mit: --port "ble://NAME" oder OBD_PORT=ble in der .env[/dim]')
+    return 0
+
+
+WARM_COOLANT = 75.0
+
+
+def _coolant(raw: Any) -> float | None:
+    try:
+        response = raw.query(obd.commands.COOLANT_TEMP, force=True)
+    except Exception:
+        return None
+    if response is None or response.is_null():
+        return None
+    value = getattr(response.value, "magnitude", response.value)
+    return float(value) if isinstance(value, int | float) else None
+
+
+def wait_for_warmup(
+    raw: Any,
+    console: Console,
+    target: float = WARM_COOLANT,
+    *,
+    poll: float = 5.0,
+    max_wait: float = 1200.0,
+    clock: Any = None,
+    sleep: Any = None,
+) -> float | None:
+    """Poll coolant temperature until *target* is reached (Ctrl-C or max_wait stops early)."""
+    import time
+
+    now = clock or time.monotonic
+    pause = sleep or time.sleep
+    start = now()
+    temperature = _coolant(raw)
+    try:
+        with console.status("Warte auf warmen Motor...") as status:
+            while temperature is not None and temperature < target and now() - start < max_wait:
+                status.update(
+                    f"Kühlmittel {temperature:.0f} °C - warte bis {target:.0f} °C "
+                    "(Ctrl-C = sofort starten)"
+                )
+                pause(poll)
+                temperature = _coolant(raw)
+    except KeyboardInterrupt:
+        console.print("[yellow]Warten abgebrochen - starte trotzdem.[/yellow]")
+    return temperature
+
+
+def run_check(args: argparse.Namespace, console: Console) -> int:
+    from open_mechanic.doctor import FAIL, OK, run_checks
+
+    with console.status("Prüfe Einrichtung..."):
+        results = run_checks(
+            api=not getattr(args, "no_api", False),
+            ble=getattr(args, "ble", False),
+            live=getattr(args, "live", False),
+            port=getattr(args, "port", None),
+        )
+    table = Table(title="open-mechanic Selbsttest", border_style="dim")
+    table.add_column("Prüfung", style="bold")
+    table.add_column("Status")
+    table.add_column("Details")
+    icons = {OK: "[green]✓ ok[/green]", FAIL: "[red]✗ Fehler[/red]"}
+    for result in results:
+        table.add_row(
+            result.name, icons.get(result.status, "[yellow]! Hinweis[/yellow]"), result.detail
+        )
+    console.print(table)
+    return 1 if any(result.status == FAIL for result in results) else 0
+
+
+def run_pid_test(args: argparse.Namespace, console: Console) -> int:
+    from open_mechanic.pid_packs import PackError, byte_variables, compile_formula, raw_command
+
+    try:
+        mode = args.mode.upper()
+        pid = args.pid.upper()
+        header = args.header.upper()
+        int(mode + pid + header, 16)
+        if len(pid) % 2 or len(mode) % 2:
+            raise ValueError
+        evaluate = compile_formula(args.formula) if args.formula else None
+    except ValueError as exc:
+        message = (
+            str(exc) if isinstance(exc, PackError) else "PID, Modus und Header müssen Hex sein."
+        )
+        console.print(f"[red]{message}[/red]")
+        return 2
+
+    connection = OBDConnection(
+        port=getattr(args, "port", None),
+        protocol=getattr(args, "protocol", None),
+        baudrate=getattr(args, "baudrate", 115200),
+        timeout=getattr(args, "timeout", 10.0),
+        max_retries=1,
+    )
+    if not connection.connect():
+        console.print("[yellow]Keine Verbindung zum OBD-Adapter.[/yellow]")
+        return 1
+    try:
+        raw: Any = connection.get_connection()
+        response = raw.query(raw_command(header, mode, pid), force=True)
+    finally:
+        connection.disconnect()
+
+    if response is None or response.is_null() or not response.value:
+        console.print(
+            f"[yellow]Keine Antwort auf {header} {mode}{pid}.[/yellow] "
+            "[dim]Falscher Header/PID oder vom Steuergerät nicht unterstützt.[/dim]"
+        )
+        return 1
+    data = bytes(response.value)
+    variables = byte_variables(data)
+    console.print(f"[green]Antwort von {header} auf {mode}{pid}:[/green] {data.hex(' ').upper()}")
+    console.print("  " + "  ".join(f"{name}={int(value)}" for name, value in variables.items()))
+    if evaluate is not None:
+        try:
+            console.print(f"[bold]{args.formula} = {evaluate(variables):g}[/bold]")
+        except (PackError, ZeroDivisionError) as exc:
+            console.print(f"[red]Formel nicht auswertbar: {exc}[/red]")
+            return 1
     return 0
