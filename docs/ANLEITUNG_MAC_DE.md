@@ -48,6 +48,59 @@ KI-Diagnose geht online zu Claude. Andere Webseiten können keine Aktionen ausl�
 
 ---
 
+### Was das Cockpit alles kann
+
+| Bereich | Funktion |
+|---|---|
+| **Cockpit** | Verbinden, Live-Instrumente, Fehlercodes, **Fahrt-Logger & DPF-Wächter**, **Batterie-Test** |
+| **Komplett-Scan** | Assistent: Start → Leerlauf → Drehzahl → Fahrt → KI-Diagnose |
+| **DPF** | Regenerationen (abgeschlossen/abgebrochen), Ø Abstand, km seit der letzten, Kurzstrecken-Anteil, alle Fahrten |
+| **Berichte** | Bericht, **Werkstatt-Unterlagen** (druckbar/PDF), CSV, Diagnose per Klick |
+| **Fragen** | **Rückfragen an Claude** – kennt Scan, Diagnose, Verlauf, Logbuch, Wartung, DPF |
+| **Logbuch** | Einträge + **Wartungs-Erinnerungen** (Intervalle anpassbar) |
+| **Einstellungen** | Fahrzeug, Handy-Modus, Datenschutz, **Backup herunterladen**, hell/dunkel |
+
+#### DPF-Regenerations-Wächter
+Vor dem Losfahren im Cockpit **„Fahrt starten“** (oder im Terminal `open-mechanic drive`). Während der
+Fahrt erkennt open-mechanic Regenerationen – über den genormten Status des Steuergeräts oder, falls
+das Auto ihn nicht meldet, über die Abgas-/DPF-Temperatur (dann „vermutet“). Läuft eine Regeneration,
+erscheint ein roter Hinweis: **Motor nicht abstellen, gleichmäßig weiterfahren.** Wird sie unterbrochen
+(Motor aus oder nach kurzer Zeit ohne Beladungsabbau), zählt sie als **abgebrochen**. Die Aufzeichnung
+endet automatisch, wenn der Motor eine Minute aus ist. Auswertung: Bereich **DPF** oder `open-mechanic regen`.
+
+> Bedienung während der Fahrt: nur vor dem Losfahren starten, nicht während der Fahrt am Laptop/Handy tippen.
+
+#### Batterie-Test
+Cockpit → Batterie-Test (oder `open-mechanic battery`): **Ruhespannung** (Motor aus), **Anlassen**
+(Messung starten, dann Motor starten) und **Ladespannung** (Motor läuft). Mit Bewertung; gespeicherte
+Ergebnisse fließen in die Diagnose ein. Hinweis: über WLAN/Bluetooth wird nur einige Male pro Sekunde
+gemessen – der Anlass-Wert ist ein Richtwert.
+
+#### Wartungs-Erinnerungen
+Intervalle (km und/oder Monate) unter **Logbuch → Intervalle anpassen**. „Zuletzt erledigt“ kommt aus
+dem Logbuch (über Stichwörter, z. B. „ölwechsel“), der km-Stand aus Profil, Scans oder Fahrten.
+Fällige Arbeiten erscheinen oben im Cockpit. Terminal: `open-mechanic service`.
+
+#### Werkstatt-Unterlagen
+Berichte → **Werkstatt** (oder `open-mechanic report --werkstatt`): eine A4-Seite mit Fahrzeug,
+Symptomen, Fehlercodes mit Erklärung, Befund, **Prüfwünschen**, **Fragen an die Werkstatt** und
+„**Vor einem Teiletausch bitte klären**“ – über „Drucken / als PDF speichern“.
+
+#### Handy als Anzeige
+`open-mechanic serve --lan` (bzw. `Start-Mac.command --lan` / `Start-Windows.bat --lan`) zeigt einen
+Link mit Zugangscode. Den Link auf dem Handy öffnen – Handy und Laptop müssen im selben WLAN sein
+(z. B. beide im WLAN des OBD-Dongles). Ohne Code ist das Cockpit für andere Geräte gesperrt.
+**Nur in vertrauenswürdigen WLANs nutzen**, nie in öffentlichen.
+
+#### Datenschutz & Backup
+- An Claude geht die VIN standardmäßig **nur gekürzt** (Hersteller/Modell/Werk, ohne Seriennummer).
+  Komplett senden: `OM_SEND_FULL_VIN=true` in der `.env`.
+- Alle Daten liegen nur lokal in `local_data/`. Backup: Einstellungen → „Backup herunterladen“ oder
+  `open-mechanic backup`; wiederherstellen mit `open-mechanic restore DATEI.zip`. Die `.env` mit dem
+  API-Schlüssel ist nie im Backup.
+
+---
+
 ## 1. Installation
 
 ```bash

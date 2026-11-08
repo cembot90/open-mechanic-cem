@@ -133,6 +133,7 @@ Available now:
 - Offline workflow: scans are saved to `local_data/scans/` and can be diagnosed later (`open-mechanic diagnose`), listed (`scans`) and exported as CSV (`export`)
 - Wi-Fi ELM327 adapters (`OBD_PORT=wifi` or `192.168.0.10:35000`, auto-probed when no USB adapter is found) and broader macOS USB detection (FTDI, CH340, CP210x, CDC)
 - Built-in vehicle simulator for demos/tests: `--port sim://healthy|dpf|lean`
+- Web cockpit (`open-mechanic serve --open`, double-click launchers for macOS/Windows): live gauges, guided scan, DPF regeneration watch with drive logger, battery test, maintenance reminders, follow-up questions to Claude, printable workshop package, phone display via `--lan` (access code), VIN masking and backups
 - Read-only CLI tools menu with vehicle profile, live sensors, DTCs, readiness, freeze-frame, and health snapshot views
 - Read-only FastAPI backend for vehicle profile, live sensors, DTCs, health snapshot, and diagnosis
 - One-shot AI diagnosis script backed by Anthropic Claude
