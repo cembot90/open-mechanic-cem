@@ -140,7 +140,10 @@ und die Plausibilitäts-Warnungen zu jeder Phase.
 4. Fehlende Sensoren bedeuten nur, dass das Fahrzeug sie nicht meldet - kein Fehler.
 5. Sei vorsichtig: im Zweifel Schweregrad eher höher als niedriger einstufen. \
 Erfinde keine Messwerte.
-6. Wenn wichtige herstellerspezifische Werte fehlen (z. B. DPF-Rußmasse, Aschebeladung), \
+6. Wenn ein Vergleich mit einem früheren Scan dabei ist: werte Trends aus \
+(z. B. steigender DPF-Differenzdruck = zunehmende Beladung, driftende Gemischanpassung). \
+Unterschiedliche Außentemperatur oder Motortemperatur können Abweichungen erklären.
+7. Wenn wichtige herstellerspezifische Werte fehlen (z. B. DPF-Rußmasse, Aschebeladung), \
 nenne sie unter recommended_follow_up.
 
 Ausgabe:
@@ -162,7 +165,7 @@ def _fmt(value: Any) -> str:
     return str(value)
 
 
-def format_scan_for_prompt(report: ScanReport, settings: Settings) -> str:
+def format_scan_for_prompt(report: ScanReport, settings: Settings, trend: str | None = None) -> str:
     lines: list[str] = []
     vehicle = report.vehicle or {}
     if vehicle:
@@ -229,14 +232,17 @@ def format_scan_for_prompt(report: ScanReport, settings: Settings) -> str:
             prefix = f"{name} ({label}){unit}" if label else f"{name}{unit}"
             if stats.get("avg") is not None:
                 lines.append(
-                    f"  {prefix}: {_fmt(stats['min'])} / {_fmt(stats['avg'])} / "
-                    f"{_fmt(stats['max'])} ({stats['count']})"
+                    f"  {prefix}: {_fmt(stats.get('min', '?'))} / {_fmt(stats['avg'])} / "
+                    f"{_fmt(stats.get('max', '?'))} ({stats.get('count', '?')})"
                 )
             else:
                 values = stats.get("values") or [stats.get("last")]
                 lines.append(f"  {prefix}: {', '.join(map(str, values))}")
 
     lines.append("")
+    if trend:
+        lines.append(trend)
+        lines.append("")
     lines.append("Bitte analysiere diese Daten und gib deine Diagnose als JSON zurück.")
     return "\n".join(lines)
 
@@ -256,8 +262,8 @@ class ScanDiagnosticEngine:
                 anthropic.Anthropic(api_key=api_key) if api_key else anthropic.Anthropic()
             )
 
-    def diagnose(self, report: ScanReport) -> ScanDiagnosis:
-        user_message = format_scan_for_prompt(report, self.settings)
+    def diagnose(self, report: ScanReport, trend: str | None = None) -> ScanDiagnosis:
+        user_message = format_scan_for_prompt(report, self.settings, trend)
         try:
             response = self._client.beta.messages.create(
                 model=self.settings.model,

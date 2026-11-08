@@ -30,6 +30,7 @@ from open_mechanic.local_store import (
 from open_mechanic.reader import SENSOR_COMMANDS, SensorPoller, SensorValue
 from open_mechanic.scan_cli import (
     add_scan_parsers,
+    run_compare,
     run_diagnose,
     run_export,
     run_list_scans,
@@ -206,6 +207,8 @@ def main(argv: list[str] | None = None) -> int:
         return run_list_scans(console)
     if args.command == "export":
         return run_export(args, console)
+    if args.command == "compare":
+        return run_compare(args, console)
 
     return run_direct_tool(args.command, args, console)
 

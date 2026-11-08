@@ -30,6 +30,13 @@ from open_mechanic.ai.scan_diagnose import (
     ScanDiagnosticEngine,
     ScanDiagnosticError,
 )
+from open_mechanic.compare import (
+    compare_scans,
+    find_previous_scan,
+    format_trend_for_prompt,
+    same_vehicle,
+    significant,
+)
 from open_mechanic.connection import OBDConnection
 from open_mechanic.dtc import DTCReader
 from open_mechanic.fullscan import (
@@ -99,6 +106,13 @@ def add_scan_parsers(subparsers: Any, add_connection_args: Any) -> None:
     )
 
     subparsers.add_parser("scans", help="Gespeicherte Scans auflisten")
+
+    compare = subparsers.add_parser("compare", help="Zwei Scans vergleichen (Trend/Verschleiß)")
+    compare.add_argument(
+        "--old", type=Path, default=None, help="Älterer Scan (Standard: vorletzter)"
+    )
+    compare.add_argument("--new", type=Path, default=None, help="Neuerer Scan (Standard: letzter)")
+    compare.add_argument("--all", action="store_true", help="Auch kleine Veränderungen zeigen")
 
     export = subparsers.add_parser("export", help="Rohdaten eines Scans als CSV exportieren")
     export.add_argument("--file", type=Path, default=None, help="Scan-Datei (Standard: letzter)")
@@ -273,15 +287,25 @@ def run_scan(args: argparse.Namespace, console: Console, profile: VehicleProfile
     return diagnose_report(report, console)
 
 
+def trend_for(report: ScanReport) -> str | None:
+    previous = find_previous_scan(report)
+    if previous is None:
+        return None
+    return format_trend_for_prompt(previous, significant(compare_scans(previous, report)))
+
+
 def diagnose_report(
     report: ScanReport,
     console: Console,
     engine: ScanDiagnosticEngine | None = None,
 ) -> int:
+    trend = trend_for(report)
+    if trend is not None:
+        console.print("[dim]Vergleiche mit vorherigem Scan desselben Fahrzeugs.[/dim]")
     try:
         active_engine = engine or ScanDiagnosticEngine()
         with console.status("Claude wertet alle Sensoren aus..."):
-            diagnosis = active_engine.diagnose(report)
+            diagnosis = active_engine.diagnose(report, trend=trend)
     except ScanDiagnosticError as exc:
         console.print(f"[bold yellow]KI-Diagnose nicht möglich:[/bold yellow] {exc}")
         if exc.offline:
@@ -434,4 +458,54 @@ def run_export(args: argparse.Namespace, console: Console) -> int:
     out = getattr(args, "out", None) or path.with_suffix(".csv")
     export_csv(report, out)
     console.print(f"[green]CSV geschrieben:[/green] {out}")
+    return 0
+
+
+def run_compare(args: argparse.Namespace, console: Console) -> int:
+    scans = list_scans()
+    new_path = getattr(args, "new", None) or (scans[-1] if scans else None)
+    old_path = getattr(args, "old", None)
+    if old_path is None and len(scans) >= 2:
+        old_path = next((p for p in reversed(scans) if p != new_path), None)
+    if new_path is None or old_path is None:
+        console.print("[yellow]Zum Vergleichen braucht es mindestens zwei Scans.[/yellow]")
+        return 1
+    try:
+        old, new = load_scan(old_path), load_scan(new_path)
+    except ScanFileError as exc:
+        console.print(f"[red]{exc}[/red]")
+        return 1
+    if not same_vehicle(old, new):
+        console.print(
+            "[yellow]Achtung: die Scans scheinen von verschiedenen Fahrzeugen zu sein.[/yellow]"
+        )
+
+    deltas = compare_scans(old, new)
+    shown = (
+        sorted(deltas, key=lambda d: (d.phase, d.channel))
+        if getattr(args, "all", False)
+        else significant(deltas)
+    )
+    table = Table(
+        title=f"Vergleich {old.created_at[:10]} → {new.created_at[:10]}", border_style="dim"
+    )
+    table.add_column("Phase")
+    table.add_column("Sensor", style="bold")
+    table.add_column("vorher Ø", justify="right")
+    table.add_column("jetzt Ø", justify="right")
+    table.add_column("Änderung", justify="right")
+    for delta in shown:
+        pct = delta.percent
+        style = "red" if pct is not None and abs(pct) >= 25 else "yellow"
+        table.add_row(
+            PHASES[delta.phase].title if delta.phase in PHASES else delta.phase,
+            label_for(delta.channel),
+            f"{delta.old_avg:g} {delta.unit or ''}",
+            f"{delta.new_avg:g} {delta.unit or ''}",
+            f"[{style}]{pct:+.1f} %[/]" if pct is not None else f"{delta.delta:+g}",
+        )
+    if not shown:
+        console.print("[green]Keine nennenswerten Veränderungen (alle unter 10 %).[/green]")
+    else:
+        console.print(table)
     return 0

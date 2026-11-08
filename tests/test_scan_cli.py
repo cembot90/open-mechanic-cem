@@ -77,9 +77,11 @@ class _FakeEngine:
         self.result = result
         self.error = error
         self.reports: list[ScanReport] = []
+        self.trends: list[str | None] = []
 
-    def diagnose(self, report: ScanReport) -> ScanDiagnosis:
+    def diagnose(self, report: ScanReport, trend: str | None = None) -> ScanDiagnosis:
         self.reports.append(report)
+        self.trends.append(trend)
         if self.error is not None:
             raise self.error
         assert self.result is not None
