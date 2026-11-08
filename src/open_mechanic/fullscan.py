@@ -17,6 +17,7 @@ later - e.g. once the Mac is back on a network with internet.
 from __future__ import annotations
 
 import csv
+import io
 import json
 import time
 from collections.abc import Callable
@@ -278,18 +279,23 @@ def latest_scan() -> Path | None:
     return scans[-1] if scans else None
 
 
-def export_csv(report: ScanReport, path: Path) -> Path:
-    """Write every raw sample of every phase as one wide CSV table."""
+def csv_text(report: ScanReport) -> str:
+    """Every raw sample of every phase as one wide, semicolon-separated table."""
     columns: list[str] = []
     for phase in report.phases:
         for sample in phase.samples:
             for key in sample:
                 if key != "t" and key not in columns:
                     columns.append(key)
-    with path.open("w", encoding="utf-8", newline="") as fh:
-        writer = csv.writer(fh, delimiter=";")
-        writer.writerow(["phase", "t", *columns])
-        for phase in report.phases:
-            for sample in phase.samples:
-                writer.writerow([phase.phase, sample["t"], *(sample.get(c, "") for c in columns)])
+    buffer = io.StringIO()
+    writer = csv.writer(buffer, delimiter=";", lineterminator="\n")
+    writer.writerow(["phase", "t", *columns])
+    for phase in report.phases:
+        for sample in phase.samples:
+            writer.writerow([phase.phase, sample["t"], *(sample.get(c, "") for c in columns)])
+    return buffer.getvalue()
+
+
+def export_csv(report: ScanReport, path: Path) -> Path:
+    path.write_text(csv_text(report), encoding="utf-8")
     return path

@@ -20,6 +20,7 @@ import anthropic
 import obd
 from rich.console import Console
 from rich.live import Live
+from rich.markup import escape as rich_escape
 from rich.panel import Panel
 from rich.prompt import Prompt
 from rich.table import Table
@@ -133,6 +134,10 @@ def add_scan_parsers(subparsers: Any, add_connection_args: Any) -> None:
     logbook.add_argument("--km", type=int, default=None, help="Kilometerstand")
     logbook.add_argument("--date", default=None, help="Datum JJJJ-MM-TT (Standard: heute)")
     logbook.add_argument("--cost", type=float, default=None, help="Kosten")
+
+    serve = subparsers.add_parser("serve", help="Weboberfläche im Browser (Scans, Berichte, CSV)")
+    serve.add_argument("--port", type=int, default=8765, help="Port (Standard 8765)")
+    serve.add_argument("--open", action="store_true", help="Browser automatisch öffnen")
 
     ble_scan = subparsers.add_parser("ble-scan", help="Bluetooth-LE-OBD-Adapter in der Nähe suchen")
     ble_scan.add_argument("--timeout", type=float, default=8.0, help="Suchdauer in Sekunden")
@@ -613,7 +618,7 @@ def run_ble_scan(args: argparse.Namespace, console: Console) -> int:
         with console.status("Suche Bluetooth-LE-Geräte..."):
             devices = discover_devices(float(getattr(args, "timeout", 8.0)))
     except BLEError as exc:
-        console.print(f"[red]{exc}[/red]")
+        console.print(f"[red]{rich_escape(str(exc))}[/red]")
         return 1
     if not devices:
         console.print("[yellow]Keine BLE-Geräte gefunden. Zündung an? Bluetooth erlaubt?[/yellow]")
@@ -691,7 +696,9 @@ def run_check(args: argparse.Namespace, console: Console) -> int:
     icons = {OK: "[green]✓ ok[/green]", FAIL: "[red]✗ Fehler[/red]"}
     for result in results:
         table.add_row(
-            result.name, icons.get(result.status, "[yellow]! Hinweis[/yellow]"), result.detail
+            result.name,
+            icons.get(result.status, "[yellow]! Hinweis[/yellow]"),
+            rich_escape(result.detail),
         )
     console.print(table)
     return 1 if any(result.status == FAIL for result in results) else 0
@@ -785,4 +792,23 @@ def run_logbook(args: argparse.Namespace, console: Console) -> int:
             f"{entry.cost:.2f}" if entry.cost is not None else "",
         )
     console.print(table)
+    return 0
+
+
+def run_serve(args: argparse.Namespace, console: Console, runner: Any = None) -> int:
+    try:
+        import uvicorn
+
+        from open_mechanic.api import create_app
+    except ImportError:
+        console.print('[red]Für die Weboberfläche: pip install -e ".\\[api]"[/red]')
+        return 1
+    port = int(getattr(args, "port", 8765))
+    url = f"http://127.0.0.1:{port}/"
+    console.print(f"[green]open-mechanic läuft auf[/green] {url} [dim](Ctrl-C beendet)[/dim]")
+    if getattr(args, "open", False):
+        import webbrowser
+
+        webbrowser.open(url)
+    (runner or uvicorn.run)(create_app(), host="127.0.0.1", port=port, log_level="warning")
     return 0

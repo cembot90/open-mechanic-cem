@@ -27,10 +27,15 @@ class ChannelDelta:
 
     @property
     def percent(self) -> float | None:
-        if self.old_avg == 0:
+        # Values that hover around zero (fuel trims in %, timing in degrees) would turn
+        # harmless wiggles into "+1000 %"; measure them against a minimum base instead.
+        base = max(abs(self.old_avg), MIN_PERCENT_BASE.get(self.unit or "", 0.0))
+        if base == 0:
             return None
-        return round((self.new_avg - self.old_avg) / abs(self.old_avg) * 100.0, 1)
+        return round((self.new_avg - self.old_avg) / base * 100.0, 1)
 
+
+MIN_PERCENT_BASE: dict[str, float] = {"%": 10.0, "°": 10.0}
 
 # Channels that change by design between drives and say nothing about wear.
 IGNORED_CHANNELS: frozenset[str] = frozenset(

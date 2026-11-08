@@ -62,6 +62,10 @@ def test_channel_delta_properties() -> None:
     assert delta.delta == 1.0
     assert delta.percent == 25.0
     assert compare.ChannelDelta("idle", "X", None, 0.0, 3.0).percent is None
+    # fuel trim 0.05 % -> 0.6 %: measured against 10 percentage points, not +1000 %
+    assert compare.ChannelDelta("idle", "TRIM", "%", 0.05, 0.6).percent == 5.5
+    assert compare.ChannelDelta("idle", "TRIM", "%", 0.0, 3.0).percent == 30.0
+    assert compare.ChannelDelta("idle", "LOAD", "%", 40.0, 50.0).percent == 25.0
 
 
 def test_same_vehicle_prefers_vin_and_falls_back_to_profile() -> None:

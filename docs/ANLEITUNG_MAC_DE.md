@@ -201,6 +201,13 @@ open-mechanic logbook                      # anzeigen
 **Schneller verbinden:** Beim ersten Verbinden erkennt open-mechanic das Protokoll automatisch
 (bis ~30 s) und merkt es sich pro Adapter. Danach geht es sofort.
 
+**Weboberfläche:** Alle Scans im Browser, mit Berichten, CSV-Download und den Veränderungen
+seit dem vorletzten Scan:
+
+```bash
+open-mechanic serve --open        # http://127.0.0.1:8765 (nur lokal erreichbar)
+```
+
 **HTML-Bericht** (zum Ansehen oder für die Werkstatt, hell und dunkel):
 
 ```bash

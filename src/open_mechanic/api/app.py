@@ -11,6 +11,7 @@ from .schemas import (
     VehicleProfileResponse,
 )
 from .services import DiagnosticAPIService
+from .web import router as web_router
 
 
 def create_app(service: DiagnosticAPIService | None = None) -> FastAPI:
@@ -41,4 +42,5 @@ def create_app(service: DiagnosticAPIService | None = None) -> FastAPI:
     def diagnose(request: DiagnoseRequest) -> DiagnosisResponse:
         return api_service.diagnose(request)
 
+    app.include_router(web_router)
     return app

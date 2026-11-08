@@ -40,6 +40,7 @@ from open_mechanic.scan_cli import (
     run_pid_test,
     run_report,
     run_scan,
+    run_serve,
 )
 
 VERSION = "0.1.0"
@@ -218,6 +219,8 @@ def main(argv: list[str] | None = None) -> int:
         return run_report(args, console)
     if args.command == "ble-scan":
         return run_ble_scan(args, console)
+    if args.command == "serve":
+        return run_serve(args, console)
     if args.command == "logbook":
         return run_logbook(args, console)
     if args.command == "check":
