@@ -7,6 +7,7 @@ from typing import Any
 
 from open_mechanic.dtc_texts import german_text, load_dtc_texts
 from open_mechanic.fullscan import PHASES, ScanReport
+from open_mechanic.logbook import load_logbook
 from open_mechanic.sensors import label_for
 
 SEVERITY_LABEL: dict[str, str] = {
@@ -147,6 +148,18 @@ def render_report(report: ScanReport) -> str:
         body.append(f'<div class="card"><strong>Symptome:</strong> {_e(report.notes)}</div>')
     if report.diagnosis:
         body.append(_diagnosis_html(report.diagnosis))
+
+    entries = load_logbook()
+    if entries:
+        log_rows = "".join(
+            f'<tr><td>{_e(e.date)}</td><td class="num">{_e(f"{e.km:,}".replace(",", ".") if e.km is not None else "")}</td>'
+            f"<td>{_e(e.text)}</td></tr>"
+            for e in entries[-15:]
+        )
+        body.append(
+            '<h2>Wartungs-Logbuch</h2><div class="scroll"><table><tr><th>Datum</th><th>km</th>'
+            f"<th>Eintrag</th></tr>{log_rows}</table></div>"
+        )
 
     body.append("<h2>Fehlercodes</h2>")
     explained = {

@@ -128,6 +128,12 @@ def add_scan_parsers(subparsers: Any, add_connection_args: Any) -> None:
     pid_test.add_argument("--header", default="7E0", help="Steuergerät-Header (Standard 7E0)")
     pid_test.add_argument("--formula", default=None, help="Formel testen, z. B. (A*256+B)/100")
 
+    logbook = subparsers.add_parser("logbook", help="Wartungs-Logbuch anzeigen oder ergänzen")
+    logbook.add_argument("text", nargs="?", default=None, help='Eintrag, z. B. "Ölwechsel 5W-30"')
+    logbook.add_argument("--km", type=int, default=None, help="Kilometerstand")
+    logbook.add_argument("--date", default=None, help="Datum JJJJ-MM-TT (Standard: heute)")
+    logbook.add_argument("--cost", type=float, default=None, help="Kosten")
+
     ble_scan = subparsers.add_parser("ble-scan", help="Bluetooth-LE-OBD-Adapter in der Nähe suchen")
     ble_scan.add_argument("--timeout", type=float, default=8.0, help="Suchdauer in Sekunden")
 
@@ -741,4 +747,42 @@ def run_pid_test(args: argparse.Namespace, console: Console) -> int:
         except (PackError, ZeroDivisionError) as exc:
             console.print(f"[red]Formel nicht auswertbar: {exc}[/red]")
             return 1
+    return 0
+
+
+def run_logbook(args: argparse.Namespace, console: Console) -> int:
+    from open_mechanic.logbook import add_entry, load_logbook
+
+    text = getattr(args, "text", None)
+    if text:
+        try:
+            entry = add_entry(
+                text,
+                getattr(args, "km", None),
+                getattr(args, "date", None),
+                getattr(args, "cost", None),
+            )
+        except ValueError:
+            console.print("[red]Datum bitte als JJJJ-MM-TT angeben.[/red]")
+            return 2
+        console.print(f"[green]Eingetragen:[/green] {entry.date} {entry.text}")
+    entries = load_logbook()
+    if not entries:
+        console.print(
+            '[yellow]Logbuch ist leer.[/yellow] [dim]Beispiel: open-mechanic logbook "DPF gereinigt" --km 182000[/dim]'
+        )
+        return 0
+    table = Table(title="Wartungs-Logbuch", border_style="dim")
+    table.add_column("Datum")
+    table.add_column("km", justify="right")
+    table.add_column("Eintrag", style="bold")
+    table.add_column("Kosten", justify="right")
+    for entry in entries:
+        table.add_row(
+            entry.date,
+            f"{entry.km:,}".replace(",", ".") if entry.km is not None else "",
+            entry.text,
+            f"{entry.cost:.2f}" if entry.cost is not None else "",
+        )
+    console.print(table)
     return 0

@@ -189,6 +189,18 @@ open-mechanic compare
 was sich verändert hat (z. B. DPF-Differenzdruck +40 %). Bei `open-mechanic diagnose` wird
 der vorherige Scan desselben Autos automatisch mitgeschickt, sodass Claude Trends erkennt.
 
+**Wartungs-Logbuch:** Trag Wartungen und Reparaturen ein. Claude bekommt sie bei jeder Diagnose
+mit (z. B. „DPF vor 8.000 km gereinigt“), und sie stehen im HTML-Bericht.
+
+```bash
+open-mechanic logbook "DPF gereinigt" --km 182000 --date 2026-09-01 --cost 350
+open-mechanic logbook "Ölwechsel 5W-30" --km 185500
+open-mechanic logbook                      # anzeigen
+```
+
+**Schneller verbinden:** Beim ersten Verbinden erkennt open-mechanic das Protokoll automatisch
+(bis ~30 s) und merkt es sich pro Adapter. Danach geht es sofort.
+
 **HTML-Bericht** (zum Ansehen oder für die Werkstatt, hell und dunkel):
 
 ```bash
