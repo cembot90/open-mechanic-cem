@@ -1,0 +1,437 @@
+"""CLI commands for the full scan workflow (German UI).
+
+open-mechanic scan        # alle Sensoren, Phasen Leerlauf / Drehzahl / Fahrt
+open-mechanic diagnose    # letzten Scan (oder --file) mit Claude auswerten
+open-mechanic scans       # gespeicherte Scans anzeigen
+open-mechanic export      # Rohdaten eines Scans als CSV
+"""
+
+from __future__ import annotations
+
+# pyright: reportMissingTypeStubs=false
+import argparse
+from collections import Counter
+from dataclasses import asdict
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+import anthropic
+import obd
+from rich.console import Console
+from rich.live import Live
+from rich.panel import Panel
+from rich.prompt import Prompt
+from rich.table import Table
+from rich.text import Text
+
+from open_mechanic.ai.scan_diagnose import (
+    ScanDiagnosis,
+    ScanDiagnosticEngine,
+    ScanDiagnosticError,
+)
+from open_mechanic.connection import OBDConnection
+from open_mechanic.dtc import DTCReader
+from open_mechanic.fullscan import (
+    DEFAULT_PHASES,
+    PHASES,
+    ScanFileError,
+    ScanReport,
+    export_csv,
+    latest_scan,
+    list_scans,
+    load_scan,
+    run_phase,
+    save_scan,
+)
+from open_mechanic.local_store import VehicleProfile
+from open_mechanic.pid_packs import load_packs
+from open_mechanic.sensors import Reading, discover_sensors, label_for
+
+SEVERITY_DE: dict[str, tuple[str, str]] = {
+    "info": ("green", "OK / Info"),
+    "warning": ("yellow", "Warnung"),
+    "critical": ("red", "Kritisch"),
+    "do_not_drive": ("bold red", "NICHT WEITERFAHREN"),
+}
+URGENCY_DE: dict[str, str] = {
+    "immediate": "sofort",
+    "soon": "in den nächsten Tagen",
+    "next_service": "bei der nächsten Inspektion",
+    "monitor": "beobachten",
+}
+DIFFICULTY_DE: dict[str, str] = {
+    "easy": "leicht",
+    "moderate": "mittel",
+    "hard": "schwer",
+    "professional_only": "nur Werkstatt",
+}
+ASSESSMENT_STYLE: dict[str, str] = {"normal": "green", "auffaellig": "yellow", "kritisch": "red"}
+LIVE_CHANNELS: list[tuple[str, str]] = [
+    ("RPM", "U/min"),
+    ("SPEED", "km/h"),
+    ("COOLANT_TEMP", "°C"),
+    ("DPF_BANK1_DELTA", "kPa"),
+]
+
+
+def add_scan_parsers(subparsers: Any, add_connection_args: Any) -> None:
+    scan = subparsers.add_parser(
+        "scan", help="Komplett-Scan: alle Sensoren in den Phasen Leerlauf/Drehzahl/Fahrt"
+    )
+    add_connection_args(scan)
+    scan.add_argument(
+        "--phases",
+        default=",".join(DEFAULT_PHASES),
+        help="Phasen, kommagetrennt: idle,revved,drive (Standard: alle)",
+    )
+    scan.add_argument("--duration", type=float, default=None, help="Sekunden für idle/revved")
+    scan.add_argument("--drive-duration", type=float, default=None, help="Sekunden für die Fahrt")
+    scan.add_argument("--notes", default=None, help="Symptome in eigenen Worten")
+    scan.add_argument("--no-ai", action="store_true", help="Nur aufzeichnen, nicht auswerten")
+    scan.add_argument("--yes", action="store_true", help="Phasen ohne Nachfrage starten")
+
+    diagnose = subparsers.add_parser("diagnose", help="Gespeicherten Scan mit Claude auswerten")
+    diagnose.add_argument("--file", type=Path, default=None, help="Scan-Datei (Standard: letzter)")
+    diagnose.add_argument("--notes", default=None, help="Symptome in eigenen Worten")
+    diagnose.add_argument(
+        "--cached", action="store_true", help="Gespeicherte Diagnose anzeigen statt neu anfragen"
+    )
+
+    subparsers.add_parser("scans", help="Gespeicherte Scans auflisten")
+
+    export = subparsers.add_parser("export", help="Rohdaten eines Scans als CSV exportieren")
+    export.add_argument("--file", type=Path, default=None, help="Scan-Datei (Standard: letzter)")
+    export.add_argument("--out", type=Path, default=None, help="Ziel-CSV")
+
+
+def parse_phases(value: str) -> list[str]:
+    phases = [part.strip().lower() for part in value.split(",") if part.strip()]
+    unknown = [phase for phase in phases if phase not in PHASES]
+    if unknown or not phases:
+        raise ValueError(
+            f"Unbekannte Phase(n): {', '.join(unknown) or '-'} - erlaubt: {', '.join(PHASES)}"
+        )
+    return phases
+
+
+def _read_vin(raw: Any) -> str | None:
+    try:
+        response = raw.query(obd.commands.VIN, force=True)
+    except Exception:
+        return None
+    if response is None or response.is_null() or not response.value:
+        return None
+    value = response.value
+    text = value.decode(errors="ignore") if isinstance(value, bytes | bytearray) else str(value)
+    text = text.strip().strip("\x00")
+    return text or None
+
+
+def _live_text(phase_title: str, sweep: int, readings: dict[str, Reading]) -> Text:
+    text = Text()
+    text.append(f"{phase_title}", style="bold cyan")
+    text.append(f"  Durchlauf {sweep}  |  {len(readings)} Messwerte", style="dim")
+    for channel, unit in LIVE_CHANNELS:
+        reading = readings.get(channel)
+        if reading is not None:
+            text.append(f"\n{label_for(channel)}: ", style="bold")
+            text.append(f"{reading.value} {unit}")
+    text.append("\nCtrl-C beendet die Phase vorzeitig (Daten bleiben erhalten).", style="dim")
+    return text
+
+
+def run_scan(args: argparse.Namespace, console: Console, profile: VehicleProfile | None) -> int:
+    from open_mechanic.tools import (
+        FREEZE_FRAME_COMMANDS,
+        _query_named_commands,
+        _readiness_rows,
+    )
+
+    try:
+        phases = parse_phases(str(getattr(args, "phases", ",".join(DEFAULT_PHASES))))
+    except ValueError as exc:
+        console.print(f"[red]{exc}[/red]")
+        return 2
+
+    connection = OBDConnection(
+        port=getattr(args, "port", None),
+        protocol=getattr(args, "protocol", None),
+        baudrate=getattr(args, "baudrate", 115200),
+        timeout=getattr(args, "timeout", 10.0),
+        max_retries=1,
+    )
+    console.print(
+        Panel(Text("open-mechanic Komplett-Scan", style="bold cyan"), border_style="cyan")
+    )
+    console.print("[dim]Nur lesend: es werden keine Fehler gelöscht oder Werte geschrieben.[/dim]")
+    if not connection.connect():
+        console.print(
+            "[bold yellow]Keine Verbindung zum OBD-Adapter.[/bold yellow]\n"
+            "[dim]WLAN-Dongle: Mac mit dem Dongle-WLAN verbinden. USB: Kabel prüfen. "
+            "Ohne Auto testen: --port sim://healthy[/dim]"
+        )
+        return 1
+
+    raw = connection.get_connection()
+    protocol = raw.protocol_name() if raw is not None else "unknown"
+    console.print(f"[green]Verbunden[/green] [dim]{protocol} über {connection.get_port()}[/dim]")
+
+    try:
+        with console.status("Suche alle unterstützten Sensoren..."):
+            sensors = discover_sensors(raw, load_packs())
+            vin = _read_vin(raw)
+            dtcs = DTCReader(connection).get_dtcs()
+            status_cmd = getattr(obd.commands, "STATUS", None)
+            readiness = _readiness_rows(raw, "STATUS", status_cmd) if status_cmd is not None else []
+            freeze_frame = _query_named_commands(raw, FREEZE_FRAME_COMMANDS)
+
+        sources = Counter(sensor.source for sensor in sensors)
+        console.print(
+            f"[bold]{len(sensors)} Sensoren gefunden[/bold] "
+            + "[dim]("
+            + ", ".join(f"{source}: {count}" for source, count in sources.items())
+            + ")[/dim]"
+        )
+        if dtcs:
+            console.print(
+                f"[red]Fehlercodes:[/red] {', '.join(f'{d.code} ({d.status})' for d in dtcs)}"
+            )
+
+        report = ScanReport(
+            created_at=datetime.now().isoformat(timespec="seconds"),
+            vehicle=asdict(profile) if profile is not None else None,
+            port=connection.get_port(),
+            protocol=protocol,
+            vin=vin,
+            sensor_count=len(sensors),
+            sensor_sources=dict(sources),
+            dtcs=[asdict(dtc) for dtc in dtcs],
+            readiness=readiness,
+            freeze_frame=[row for row in freeze_frame if row.get("status") == "ok"],
+            notes=getattr(args, "notes", None),
+        )
+
+        for phase_key in phases:
+            phase = PHASES[phase_key]
+            duration = (
+                getattr(args, "drive_duration", None)
+                if phase_key == "drive"
+                else getattr(args, "duration", None)
+            )
+            seconds = duration if duration is not None else phase.default_duration
+            console.print(
+                Panel(
+                    f"{phase.instructions}\n\n[dim]Dauer: ca. {seconds:.0f} s[/dim]",
+                    title=f"[bold]Phase: {phase.title}[/bold]",
+                    border_style="blue",
+                )
+            )
+            if not getattr(args, "yes", False):
+                answer = (
+                    Prompt.ask("Enter = starten, s = überspringen, q = Scan beenden", default="")
+                    .strip()
+                    .lower()
+                )
+                if answer == "q":
+                    break
+                if answer == "s":
+                    continue
+
+            with Live(console=console, refresh_per_second=4) as live:
+
+                def show_progress(
+                    sweep: int, readings: dict[str, Reading], title: str = phase.title
+                ) -> None:
+                    live.update(_live_text(title, sweep, readings))
+
+                result = run_phase(
+                    raw, sensors, phase_key, seconds, on_sweep=show_progress, min_interval=0.2
+                )
+            report.phases.append(result)
+            save_scan(report)
+            console.print(
+                f"[green]✓ {phase.title}[/green] [dim]{result.sweeps} Durchläufe, "
+                f"{len(result.channels)} Kanäle[/dim]"
+            )
+            for warning in result.warnings:
+                console.print(f"  [yellow]! {warning}[/yellow]")
+    except KeyboardInterrupt:
+        console.print("\n[yellow]Scan abgebrochen.[/yellow]")
+        return 130
+    finally:
+        connection.disconnect()
+
+    path = save_scan(report)
+    console.print(f"[bold]Scan gespeichert:[/bold] {path}")
+    if not report.phases:
+        console.print("[yellow]Keine Phase aufgezeichnet.[/yellow]")
+        return 0
+    if getattr(args, "no_ai", False):
+        console.print("[dim]Auswerten mit: open-mechanic diagnose[/dim]")
+        return 0
+    return diagnose_report(report, console)
+
+
+def diagnose_report(
+    report: ScanReport,
+    console: Console,
+    engine: ScanDiagnosticEngine | None = None,
+) -> int:
+    try:
+        active_engine = engine or ScanDiagnosticEngine()
+        with console.status("Claude wertet alle Sensoren aus..."):
+            diagnosis = active_engine.diagnose(report)
+    except ScanDiagnosticError as exc:
+        console.print(f"[bold yellow]KI-Diagnose nicht möglich:[/bold yellow] {exc}")
+        if exc.offline:
+            console.print(
+                "[dim]Tipp: WLAN wechseln und dann 'open-mechanic diagnose' ausführen.[/dim]"
+            )
+        return 0 if exc.offline else 1
+    except anthropic.AnthropicError as exc:
+        console.print(
+            f"[bold yellow]KI-Diagnose nicht möglich:[/bold yellow] {exc}\n"
+            "[dim]ANTHROPIC_API_KEY in der .env setzen.[/dim]"
+        )
+        return 1
+
+    report.diagnosis = asdict(diagnosis)
+    save_scan(report)
+    show_diagnosis(console, diagnosis, report)
+    return 0
+
+
+def show_diagnosis(console: Console, diagnosis: ScanDiagnosis, report: ScanReport) -> None:
+    style, label = SEVERITY_DE.get(diagnosis.severity, ("yellow", diagnosis.severity))
+    vehicle = report.vehicle or {}
+    title = " ".join(str(vehicle.get(key, "")) for key in ("year", "make", "model")).strip()
+    header = Text()
+    header.append(f"Diagnose {title or ''}\n", style="bold white")
+    header.append("Schweregrad: ", style="bold")
+    header.append(label, style=style)
+    header.append("   Dringlichkeit: ", style="bold")
+    header.append(URGENCY_DE.get(diagnosis.urgency, diagnosis.urgency))
+    console.print(Panel(header, border_style=style.split()[-1]))
+    console.print(f"[bold]Zusammenfassung[/bold]\n  {diagnosis.summary}\n")
+
+    if diagnosis.notable_readings:
+        table = Table(title="Auffällige / relevante Werte", border_style="dim")
+        table.add_column("Sensor", style="bold")
+        table.add_column("Phase")
+        table.add_column("Beobachtung")
+        table.add_column("Bewertung")
+        for row in diagnosis.notable_readings:
+            assessment = row.get("assessment", "")
+            table.add_row(
+                label_for(row.get("sensor", "")),
+                row.get("phase", ""),
+                row.get("observation", ""),
+                f"[{ASSESSMENT_STYLE.get(assessment, 'white')}]{assessment}[/]",
+            )
+        console.print(table)
+
+    if diagnosis.phase_comparison:
+        console.print(f"[bold]Phasen-Vergleich[/bold]\n  {diagnosis.phase_comparison}\n")
+    for heading, items in (
+        ("Mögliche Ursachen", diagnosis.likely_causes),
+        ("Reparatur-Schritte", diagnosis.repair_steps),
+        ("Empfohlene nächste Schritte", diagnosis.recommended_follow_up),
+        ("Hinweise zur Datenqualität", diagnosis.data_quality_notes),
+    ):
+        if items:
+            console.print(f"[bold]{heading}[/bold]")
+            for index, item in enumerate(items, 1):
+                console.print(f"  {index}. {item}")
+            console.print()
+
+    cost = diagnosis.estimated_cost
+    console.print(
+        f"[bold]Kosten (Schätzung):[/bold] {cost.get('low', 0):,} - {cost.get('high', 0):,} "
+        f"{cost.get('currency', '')}".replace(",", ".")
+    )
+    console.print(
+        f"[bold]Selbst machbar:[/bold] {'ja' if diagnosis.diy_feasible else 'nein'} "
+        f"[dim]({DIFFICULTY_DE.get(diagnosis.diy_difficulty, diagnosis.diy_difficulty)})[/dim]"
+    )
+    console.print(f"[dim]Modell: {diagnosis.model}[/dim]")
+    console.print(f"[yellow dim]{diagnosis.disclaimer}[/yellow dim]")
+
+
+def _resolve_scan_path(path: Path | None, console: Console) -> Path | None:
+    resolved = path or latest_scan()
+    if resolved is None:
+        console.print("[yellow]Noch kein Scan vorhanden - zuerst 'open-mechanic scan'.[/yellow]")
+    return resolved
+
+
+def run_diagnose(args: argparse.Namespace, console: Console) -> int:
+    path = _resolve_scan_path(getattr(args, "file", None), console)
+    if path is None:
+        return 1
+    try:
+        report = load_scan(path)
+    except ScanFileError as exc:
+        console.print(f"[red]{exc}[/red]")
+        return 1
+    console.print(f"[dim]Scan: {path}[/dim]")
+
+    if getattr(args, "cached", False):
+        if report.diagnosis is None:
+            console.print("[yellow]Für diesen Scan gibt es noch keine Diagnose.[/yellow]")
+            return 1
+        show_diagnosis(console, ScanDiagnosis.from_dict(report.diagnosis), report)
+        return 0
+
+    notes = getattr(args, "notes", None)
+    if notes:
+        report.notes = notes
+    return diagnose_report(report, console)
+
+
+def run_list_scans(console: Console) -> int:
+    scans = list_scans()
+    if not scans:
+        console.print("[yellow]Noch keine Scans gespeichert.[/yellow]")
+        return 0
+    table = Table(title="Gespeicherte Scans", border_style="dim")
+    table.add_column("Datei", style="bold")
+    table.add_column("Datum")
+    table.add_column("Fahrzeug")
+    table.add_column("Phasen")
+    table.add_column("Fehler", justify="right")
+    table.add_column("Diagnose")
+    for path in scans:
+        try:
+            report = load_scan(path)
+        except ScanFileError:
+            table.add_row(path.name, "-", "[red]unlesbar[/red]", "-", "-", "-")
+            continue
+        vehicle = report.vehicle or {}
+        diagnosis = report.diagnosis or {}
+        severity = diagnosis.get("severity")
+        table.add_row(
+            path.name,
+            report.created_at.replace("T", " "),
+            " ".join(str(vehicle.get(k, "")) for k in ("year", "make", "model")).strip() or "-",
+            ", ".join(phase.phase for phase in report.phases) or "-",
+            str(len(report.dtcs)),
+            SEVERITY_DE.get(severity, ("", severity or "-"))[1] if severity else "-",
+        )
+    console.print(table)
+    return 0
+
+
+def run_export(args: argparse.Namespace, console: Console) -> int:
+    path = _resolve_scan_path(getattr(args, "file", None), console)
+    if path is None:
+        return 1
+    try:
+        report = load_scan(path)
+    except ScanFileError as exc:
+        console.print(f"[red]{exc}[/red]")
+        return 1
+    out = getattr(args, "out", None) or path.with_suffix(".csv")
+    export_csv(report, out)
+    console.print(f"[green]CSV geschrieben:[/green] {out}")
+    return 0

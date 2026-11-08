@@ -279,9 +279,7 @@ def test_connect_probes_wifi_when_no_usb_adapter(monkeypatch: pytest.MonkeyPatch
 
     monkeypatch.delenv("OBD_PORT", raising=False)
     monkeypatch.setattr(connection, "scan_ports", lambda: [])
-    monkeypatch.setattr(
-        connection, "probe_wifi_adapters", lambda: ["socket://192.168.0.10:35000"]
-    )
+    monkeypatch.setattr(connection, "probe_wifi_adapters", lambda: ["socket://192.168.0.10:35000"])
     monkeypatch.setattr(connection.obd, "OBD", FakeOBD)
     obd_connection = OBDConnection(max_retries=1)
 
@@ -314,3 +312,18 @@ def test_wifi_keyword_skips_usb_scan_and_falls_back_to_default(
     assert obd_connection.get_port() == "/dev/default"
     assert obd_connection.connect() is False
     assert obd_connection.get_port() == "/dev/default"
+
+
+def test_connect_sim_port_uses_simulator(monkeypatch: pytest.MonkeyPatch) -> None:
+    def fail_obd(**kwargs: object) -> None:
+        raise AssertionError("real adapter must not be opened for sim://")
+
+    monkeypatch.setattr(connection.obd, "OBD", fail_obd)
+    obd_connection = OBDConnection(port="sim://dpf")
+
+    assert obd_connection.connect() is True
+    assert obd_connection.is_connected() is True
+    raw = obd_connection.get_connection()
+    assert raw is not None and raw.protocol_name() == "Simulator (dpf)"
+    obd_connection.disconnect()
+    assert obd_connection.get_status() is ConnectionStatus.DISCONNECTED

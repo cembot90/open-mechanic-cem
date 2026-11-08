@@ -1,0 +1,173 @@
+# open-mechanic auf dem Mac – Anleitung (Deutsch)
+
+Diese Version von open-mechanic liest **alle** Sensoren aus, die dein Auto unterstützt,
+zeichnet sie in drei Phasen auf (Leerlauf, erhöhte Drehzahl, Fahrt) und lässt Claude
+die auffälligen Werte herausfiltern und eine Diagnose auf Deutsch erstellen
+(km, Euro, deutsche Werkstattpreise).
+
+Die Software ist **nur lesend**: sie löscht keine Fehlercodes und schreibt nichts ins Auto.
+
+---
+
+## 1. Installation
+
+```bash
+# Python 3.11+ (falls noch nicht vorhanden)
+brew install python@3.12
+
+cd open-mechanic
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -e ".[dev,api]"
+
+cp .env.example .env
+```
+
+In der `.env` mindestens den API-Schlüssel eintragen:
+
+```
+ANTHROPIC_API_KEY=sk-ant-...
+```
+
+Alles andere ist optional (Sprache, Einheiten, Währung, Modell – siehe `.env.example`).
+
+---
+
+## 2. Adapter verbinden
+
+open-mechanic sucht den Adapter automatisch in dieser Reihenfolge:
+
+1. **USB-Adapter** (z. B. OBDLink EX/SX, ELM327-USB mit FTDI, CH340, CP210x)
+2. **WLAN-ELM327-Dongle** unter den üblichen Adressen (`192.168.0.10:35000`, `192.168.4.1:35000`, …)
+
+| Adapter | Was tun |
+|---|---|
+| **USB** (empfohlen) | Mit USB-C-auf-USB-A-Adapter anstecken. Nichts konfigurieren. |
+| **WLAN-Dongle** | Mac mit dem WLAN des Dongles verbinden (z. B. „WiFi_OBDII“). Optional `OBD_PORT=wifi` oder die genaue Adresse `OBD_PORT=192.168.0.10:35000`. |
+| **Ohne Auto testen** | `--port sim://healthy`, `sim://dpf` (verstopfter DPF) oder `sim://lean` (mageres Gemisch) |
+
+> **WLAN-Dongle und Internet:** Solange der Mac im Dongle-WLAN ist, hat er meist kein
+> Internet. Kein Problem: der Scan wird gespeichert und du wertest ihn später aus
+> (siehe Abschnitt 4).
+
+Verbindung testen:
+
+```bash
+open-mechanic dtcs            # Fehlercodes lesen
+open-mechanic sensors         # Live-Werte
+```
+
+---
+
+## 3. Komplett-Scan
+
+Zuerst einmal das Fahrzeug anlegen (Baujahr, Marke, Modell, km-Stand):
+
+```bash
+open-mechanic profile
+```
+
+Dann:
+
+```bash
+open-mechanic scan
+```
+
+Ablauf:
+
+1. Alle unterstützten Sensoren werden automatisch gefunden – Standard-PIDs,
+   erweiterte Standard-PIDs (DPF-Druck/-Temperatur, Abgastemperatur, Ladedruck,
+   NOx, Regenerationsstatus, Kilometerstand) und deine eigenen Sensor-Pakete.
+   Es gibt **kein Limit** wie „max. 25 Sensoren“ – ein Durchlauf dauert bei vielen
+   Sensoren nur etwas länger.
+2. Fehlercodes, Readiness-Monitore, Freeze-Frame und VIN werden gelesen.
+3. Drei Phasen, jeweils mit Anleitung und Enter zum Starten (`s` = überspringen):
+
+   | Phase | Was du machst | Standarddauer |
+   |---|---|---|
+   | **Leerlauf** | Motor warm, Gang raus, kein Gas | 45 s |
+   | **Erhöhte Drehzahl** | Im Stand ca. 2500 U/min halten (Diesel 2000–2500) | 45 s |
+   | **Fahrt** | Normal fahren – **nicht auf den Bildschirm schauen** | 180 s |
+
+   `Ctrl-C` beendet eine Phase vorzeitig, die bis dahin gemessenen Daten bleiben erhalten.
+4. Pro Sensor werden Minimum, Durchschnitt und Maximum gespeichert, dazu Plausibilitäts-
+   Hinweise (z. B. „Motor noch kalt“, „Drehzahl nicht im Zielbereich“).
+5. Wenn Internet da ist, wertet Claude alles direkt aus.
+
+Nützliche Optionen:
+
+```bash
+open-mechanic scan --phases idle,revved              # ohne Fahrt
+open-mechanic scan --duration 60 --drive-duration 300
+open-mechanic scan --notes "ruckelt beim Beschleunigen ab 2000 U/min"
+open-mechanic scan --no-ai                           # nur aufzeichnen
+open-mechanic scan --port sim://dpf --yes            # Demo ohne Auto
+```
+
+> **Sicherheit:** Die Fahrt-Phase läuft im Hintergrund. Bediene den Laptop nie während
+> der Fahrt – am besten fährt jemand anderes oder du startest die Phase vor dem Losfahren.
+
+---
+
+## 4. Auswerten – sofort oder später
+
+```bash
+open-mechanic diagnose                    # letzten Scan auswerten
+open-mechanic diagnose --notes "Symptome…"
+open-mechanic diagnose --file local_data/scans/scan-20261108-114322.json
+open-mechanic diagnose --cached           # gespeicherte Diagnose nochmal anzeigen
+open-mechanic scans                       # alle Scans auflisten
+open-mechanic export                      # Rohdaten des letzten Scans als CSV (Excel/Numbers)
+```
+
+Claude bekommt **alle** Messwerte aller Phasen und filtert selbst:
+
+- auffällige / relevante Werte mit Bewertung (normal / auffällig / kritisch)
+- Vergleich der Phasen (z. B. DPF-Differenzdruck steigt unter Last zu stark)
+- mögliche Ursachen, Reparaturschritte, Kosten in Euro, Dringlichkeit
+- welche herstellerspezifischen Werte zusätzlich ausgelesen werden sollten
+
+Die Diagnose wird im Scan gespeichert (`local_data/scans/*.json`).
+
+---
+
+## 5. Herstellerspezifische Sensoren (Sensor-Pakete)
+
+Werte wie **DPF-Rußmasse**, Aschebeladung, km seit letzter Regeneration oder AdBlue-Füllstand
+sind nicht genormt – jeder Hersteller hat eigene „Mode 22“-PIDs. Deine OBD-App kennt sie,
+weil sie eigene Listen pro Marke mitbringt.
+
+So fügst du sie hinzu:
+
+1. `docs/examples/sensor-pack-beispiel.json` nach `local_data/pid_packs/mein-auto.json` kopieren.
+2. Die echten Werte für dein Fahrzeug eintragen:
+   - `header`: Steuergerät (Motor meist `7E0`)
+   - `mode`: meist `22`
+   - `pid`: z. B. `114F` (Hex)
+   - `formula`: Rechenformel aus den Antwort-Bytes `A`, `B`, `C`, … – erlaubt sind
+     `+ - * / // % & | << >>`, Klammern und `min`, `max`, `abs`, `signed8`, `signed16`
+   - `unit`: Einheit für die Anzeige
+3. Beim nächsten `open-mechanic scan` werden die Sensoren automatisch getestet und – wenn das
+   Auto antwortet – mit ausgelesen und an Claude übergeben.
+
+Sensoren, auf die das Auto nicht antwortet, werden einfach übersprungen.
+
+---
+
+## 6. Fehlersuche
+
+| Problem | Lösung |
+|---|---|
+| „Keine Verbindung zum OBD-Adapter“ | Zündung an? USB: `ls /dev/cu.*` – taucht `usbserial` auf? WLAN: ist der Mac im Dongle-WLAN? |
+| Verbindung dauert ~30 s | `OBD_PROTOCOL=6` in `.env` (CAN 11/500, fast alle Autos ab ca. 2008) |
+| „Keine Verbindung zur Claude API“ | Mac hängt noch im Dongle-WLAN → WLAN wechseln, `open-mechanic diagnose` |
+| Sehr wenige Sensoren gefunden | Normal bei manchen Herstellern – Sensor-Paket ergänzen (Abschnitt 5) |
+| Werte unplausibel | Simulator zum Vergleich: `open-mechanic scan --port sim://healthy --yes` |
+
+---
+
+## 7. Lizenz-Hinweis
+
+open-mechanic steht unter der MIT-Lizenz (Original: speed785/open-mechanic). Private Nutzung
+und Weiterentwicklung sind erlaubt; bei Weitergabe den `LICENSE`-Text beilegen.
+Die Bibliothek `python-obd` steht unter GPL-2.0.

@@ -129,6 +129,10 @@ uvicorn open_mechanic.api:create_app --factory --reload
 
 Available now:
 
+- **Full scan** (`open-mechanic scan`): auto-discovers *every* supported sensor (standard PIDs, extended standard PIDs 0x60–0xA6 incl. DPF/EGT/boost/NOx/odometer, and user sensor packs for manufacturer Mode 22 PIDs), records min/avg/max across three phases (idle, revved, drive) and lets Claude filter and diagnose — German/km/EUR by default. Deutsche Anleitung: [docs/ANLEITUNG_MAC_DE.md](docs/ANLEITUNG_MAC_DE.md)
+- Offline workflow: scans are saved to `local_data/scans/` and can be diagnosed later (`open-mechanic diagnose`), listed (`scans`) and exported as CSV (`export`)
+- Wi-Fi ELM327 adapters (`OBD_PORT=wifi` or `192.168.0.10:35000`, auto-probed when no USB adapter is found) and broader macOS USB detection (FTDI, CH340, CP210x, CDC)
+- Built-in vehicle simulator for demos/tests: `--port sim://healthy|dpf|lean`
 - Read-only CLI tools menu with vehicle profile, live sensors, DTCs, readiness, freeze-frame, and health snapshot views
 - Read-only FastAPI backend for vehicle profile, live sensors, DTCs, health snapshot, and diagnosis
 - One-shot AI diagnosis script backed by Anthropic Claude

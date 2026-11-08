@@ -131,7 +131,7 @@ def test_run_tools_menu_handles_quit_profile_and_tool(monkeypatch: pytest.Monkey
     console = Console(file=None)
     profile = VehicleProfile(2018, "Ford", "F-150")
     args = argparse.Namespace()
-    selections = iter([0, 1, 6])
+    selections = iter([0, 1, len(tools.MENU_ITEMS) - 1])
     called: list[str] = []
     monkeypatch.setattr(tools, "load_vehicle_profile", lambda: profile)
     monkeypatch.setattr(
@@ -709,3 +709,45 @@ def test_header_includes_profile_and_ports(monkeypatch: pytest.MonkeyPatch) -> N
 
     assert "2018 Ford F-150" in str(panel.renderable)
     assert "/dev/test" in str(panel.renderable)
+
+
+def test_main_dispatches_scan_commands(monkeypatch: pytest.MonkeyPatch) -> None:
+    profile = VehicleProfile(2016, "VW", "Passat")
+    calls: list[tuple[str, object]] = []
+    monkeypatch.setattr(tools, "ensure_local_dirs", lambda: None)
+    monkeypatch.setattr(tools, "load_vehicle_profile", lambda: None)
+    monkeypatch.setattr(tools, "prompt_vehicle_profile", lambda console: profile)
+    monkeypatch.setattr(
+        tools, "run_scan", lambda args, console, prof: calls.append(("scan", prof)) or 11
+    )
+    monkeypatch.setattr(
+        tools, "run_diagnose", lambda args, console: calls.append(("diagnose", args.cached)) or 12
+    )
+    monkeypatch.setattr(
+        tools, "run_list_scans", lambda console: calls.append(("scans", None)) or 13
+    )
+    monkeypatch.setattr(
+        tools, "run_export", lambda args, console: calls.append(("export", None)) or 14
+    )
+
+    assert tools.main(["scan", "--port", "sim://dpf", "--yes"]) == 11
+    assert tools.main(["diagnose", "--cached"]) == 12
+    assert tools.main(["scans"]) == 13
+    assert tools.main(["export"]) == 14
+    assert calls == [("scan", profile), ("diagnose", True), ("scans", None), ("export", None)]
+
+
+def test_run_tools_menu_runs_scan_and_diagnose(monkeypatch: pytest.MonkeyPatch) -> None:
+    console = Console(file=StringIO())
+    profile = VehicleProfile(2016, "VW", "Passat")
+    names = [name for name, _ in tools.MENU_ITEMS]
+    selections = iter([names.index("scan"), names.index("diagnose"), len(names) - 1])
+    called: list[str] = []
+    monkeypatch.setattr(tools, "load_vehicle_profile", lambda: profile)
+    monkeypatch.setattr(tools, "_select_menu_item", lambda c, p, s: next(selections))
+    monkeypatch.setattr(tools, "run_scan", lambda args, c, p: called.append("scan") or 0)
+    monkeypatch.setattr(tools, "run_diagnose", lambda args, c: called.append("diagnose") or 0)
+    monkeypatch.setattr(tools.Prompt, "ask", lambda *a, **k: "")
+
+    assert tools.run_tools_menu(argparse.Namespace(), console) == 0
+    assert called == ["scan", "diagnose"]

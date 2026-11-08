@@ -1,0 +1,33 @@
+{
+  "_comment": "BEISPIEL - PID-Werte sind Platzhalter! Kopiere die Datei nach local_data/pid_packs/ und trage die echten Mode-22-PIDs deines Fahrzeugs ein (z. B. aus der Sensorliste deiner OBD-App oder aus Foren zu deinem Motor).",
+  "name": "Mein Auto - Diesel (Beispiel)",
+  "sensors": [
+    {
+      "name": "DPF_SOOT_MASS",
+      "label": "DPF Russmasse",
+      "header": "7E0",
+      "mode": "22",
+      "pid": "0000",
+      "formula": "(A*256+B)/100",
+      "unit": "g"
+    },
+    {
+      "name": "DPF_KM_SINCE_REGEN",
+      "label": "Strecke seit letzter Regeneration",
+      "header": "7E0",
+      "mode": "22",
+      "pid": "0001",
+      "formula": "(A*256+B)",
+      "unit": "km"
+    },
+    {
+      "name": "OIL_TEMP_ECU",
+      "label": "Oeltemperatur (Motorsteuergeraet)",
+      "header": "7E0",
+      "mode": "22",
+      "pid": "0002",
+      "formula": "A-40",
+      "unit": "°C"
+    }
+  ]
+}

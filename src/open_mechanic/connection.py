@@ -9,10 +9,13 @@ import platform
 import re
 import socket
 import time
+from typing import cast
 
 import obd
 from dotenv import load_dotenv
 from serial.tools import list_ports
+
+from open_mechanic.simulator import is_sim_port, open_simulator
 
 _ = load_dotenv()
 
@@ -171,6 +174,12 @@ class OBDConnection:
     def connect(self) -> bool:
         self._status = ConnectionStatus.CONNECTING
         port = self._resolve_port()
+        if is_sim_port(port):
+            # The simulator mimics the python-obd surface open-mechanic uses.
+            self._connection = cast(obd.OBD, open_simulator(port))
+            self._status = ConnectionStatus.CONNECTED
+            logger.info("Connected to simulated vehicle %s", port)
+            return True
         for attempt in range(1, self._max_retries + 1):
             logger.info(
                 "Connecting to OBD adapter on %s (attempt %s/%s)",

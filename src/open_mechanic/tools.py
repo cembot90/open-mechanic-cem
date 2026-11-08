@@ -28,6 +28,13 @@ from open_mechanic.local_store import (
     save_vehicle_profile,
 )
 from open_mechanic.reader import SENSOR_COMMANDS, SensorPoller, SensorValue
+from open_mechanic.scan_cli import (
+    add_scan_parsers,
+    run_diagnose,
+    run_export,
+    run_list_scans,
+    run_scan,
+)
 
 VERSION = "0.1.0"
 
@@ -148,6 +155,8 @@ MENU_ITEMS: list[tuple[str, str]] = [
     ("readiness", "Readiness Monitors"),
     ("freeze-frame", "Freeze Frame"),
     ("snapshot", "Health Snapshot"),
+    ("scan", "Komplett-Scan (alle Sensoren, 3 Phasen)"),
+    ("diagnose", "KI-Diagnose des letzten Scans"),
     ("quit", "Exit"),
 ]
 
@@ -174,6 +183,8 @@ def main(argv: list[str] | None = None) -> int:
             )
             cmd.add_argument("--no-graphs", action="store_true", help="Hide live sensor graphs")
 
+    add_scan_parsers(subparsers, _add_connection_args)
+
     args = parser.parse_args(argv)
     console = Console()
     ensure_local_dirs()
@@ -186,6 +197,15 @@ def main(argv: list[str] | None = None) -> int:
         profile = prompt_vehicle_profile(console)
         show_profile(console, profile)
         return 0
+    if args.command == "scan":
+        profile = load_vehicle_profile() or prompt_vehicle_profile(console)
+        return run_scan(args, console, profile)
+    if args.command == "diagnose":
+        return run_diagnose(args, console)
+    if args.command == "scans":
+        return run_list_scans(console)
+    if args.command == "export":
+        return run_export(args, console)
 
     return run_direct_tool(args.command, args, console)
 
@@ -223,7 +243,12 @@ def run_tools_menu(args: argparse.Namespace, console: Console) -> int:
             profile = prompt_vehicle_profile(console)
 
         console.clear()
-        status = run_direct_tool(tool_name, args, console, profile=profile)
+        if tool_name == "scan":
+            status = run_scan(args, console, profile)
+        elif tool_name == "diagnose":
+            status = run_diagnose(args, console)
+        else:
+            status = run_direct_tool(tool_name, args, console, profile=profile)
         if status != 0:
             return status
         Prompt.ask("Press Enter to return to tools", default="")
