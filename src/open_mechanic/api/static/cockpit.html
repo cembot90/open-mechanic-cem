@@ -344,6 +344,11 @@ footer { color: var(--muted); font-size: 12px; padding: 20px 0 40px; border-top:
     </div>
     <h2>KI-Diagnose</h2>
     <div class="card" id="ai-card"></div>
+    <h2>Handy als Anzeige</h2>
+    <div class="card" id="lan-card">
+      <p class="muted small" id="lan-text">Starte das Cockpit mit <code>open-mechanic serve --lan</code>, dann erscheint hier ein Link mit Zugangscode für dein Handy (beide Geräte im selben WLAN, z. B. dem des OBD-Dongles). Nur in vertrauenswürdigen WLANs nutzen.</p>
+      <p id="lan-url" style="word-break:break-all;font-weight:700"></p>
+    </div>
     <h2>Datenschutz &amp; Backup</h2>
     <div class="card">
       <p id="vin-note" class="muted small"></p>
@@ -836,6 +841,7 @@ async function loadSettings() {
   $("#vin-note").textContent = STATUS && STATUS.send_full_vin
     ? "VIN: wird vollständig an Claude gesendet (OM_SEND_FULL_VIN=true in der .env)."
     : "VIN: An Claude gehen nur Hersteller, Modell und Werk (Stellen 1–11) – die Seriennummer wird ausgeblendet. Ändern mit OM_SEND_FULL_VIN=true in der .env.";
+  try { const lan = await api("/api/control/lan"); if (lan.url) { $("#lan-text").textContent = "Handy-Modus aktiv. Diesen Link auf dem Handy öffnen (abtippen oder per AirDrop/Nachricht an dich selbst schicken):"; $("#lan-url").textContent = lan.url; } } catch (_) { $("#lan-card").hidden = true; }
   const card = $("#ai-card"); card.textContent = "";
   card.append(el("p", {}, "Status: ", el("strong", { class: STATUS && STATUS.api_key ? "sev-info" : "sev-warning", text: STATUS && STATUS.api_key ? "API-Schlüssel gefunden" : "Kein API-Schlüssel" })),
     el("p", { class: "muted small", text: `Modell: ${STATUS ? STATUS.model : "–"}. Schlüssel und Modell stehen in der .env (ANTHROPIC_API_KEY, OM_SCAN_MODEL) – aus Sicherheitsgründen nicht über den Browser änderbar. Selbsttest im Terminal: open-mechanic check` }));

@@ -163,6 +163,9 @@ def add_scan_parsers(subparsers: Any, add_connection_args: Any) -> None:
     )
     serve.add_argument("--port", type=int, default=8765, help="Port (Standard 8765)")
     serve.add_argument("--open", action="store_true", help="Browser automatisch öffnen")
+    serve.add_argument(
+        "--lan", action="store_true", help="Auch im WLAN erreichbar (Handy) - mit Zugangscode"
+    )
 
     ble_scan = subparsers.add_parser("ble-scan", help="Bluetooth-LE-OBD-Adapter in der Nähe suchen")
     ble_scan.add_argument("--timeout", type=float, default=8.0, help="Suchdauer in Sekunden")
@@ -855,13 +858,45 @@ def run_serve(args: argparse.Namespace, console: Console, runner: Any = None) ->
         return 1
     port = int(getattr(args, "port", 8765))
     url = f"http://127.0.0.1:{port}/"
+    host, token, lan_url = "127.0.0.1", None, None
+    if getattr(args, "lan", False):
+        import secrets
+
+        host, token = "0.0.0.0", secrets.token_urlsafe(9)
+        lan_url = f"http://{lan_ip()}:{port}/?t={token}"
     console.print(f"[green]open-mechanic läuft auf[/green] {url} [dim](Ctrl-C beendet)[/dim]")
+    if lan_url:
+        console.print(
+            Panel(
+                f"[bold]Auf dem Handy öffnen:[/bold]\n{lan_url}\n\n"
+                "[dim]Handy und Laptop müssen im selben WLAN sein (z. B. beide im WLAN des OBD-Dongles). "
+                "Wer diesen Link hat, kann das Cockpit bedienen - nur in vertrauenswürdigen WLANs nutzen, "
+                "nie in öffentlichen.[/dim]",
+                title="Handy-Modus",
+                border_style="red",
+            )
+        )
     if getattr(args, "open", False):
         import webbrowser
 
         webbrowser.open(url)
-    (runner or uvicorn.run)(create_app(), host="127.0.0.1", port=port, log_level="warning")
+    app = create_app(lan_token=token, lan_url=lan_url)
+    (runner or uvicorn.run)(app, host=host, port=port, log_level="warning")
     return 0
+
+
+def lan_ip() -> str:
+    """This computer's address in the local network (no packets are sent)."""
+    import socket
+
+    probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        probe.connect(("10.255.255.255", 1))
+        return str(probe.getsockname()[0])
+    except OSError:
+        return "127.0.0.1"
+    finally:
+        probe.close()
 
 
 def run_backup(args: argparse.Namespace, console: Console) -> int:

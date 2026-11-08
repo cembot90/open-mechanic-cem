@@ -16,7 +16,7 @@ from collections.abc import Callable
 from dataclasses import asdict
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
@@ -105,6 +105,7 @@ class ControlSession:
         self.skipped: list[str] = []
         self.battery: dict[str, dict[str, Any]] = {}
         self.chat_factory = chat_factory
+        self.lan_url: str | None = None
         self.loop_runner = loop_runner or _thread_runner
         self.drive_interval = drive_interval
         self.drive: dict[str, Any] | None = None
@@ -488,6 +489,15 @@ def build_router(session: ControlSession) -> APIRouter:
     @router.get("/status")
     def status() -> dict[str, Any]:
         return session.status()
+
+    @router.get("/lan")
+    def lan(request: Request) -> dict[str, Any]:
+        from open_mechanic.api.app import LOOPBACK_CLIENTS
+
+        # the access link is only revealed to this computer itself
+        if request.client is not None and request.client.host not in LOOPBACK_CLIENTS:
+            raise HTTPException(status_code=403, detail="Nur am Rechner selbst sichtbar")
+        return {"url": session.lan_url}
 
     @router.get("/adapters")
     def adapters() -> dict[str, Any]:
