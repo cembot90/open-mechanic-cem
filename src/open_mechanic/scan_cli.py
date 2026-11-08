@@ -58,6 +58,7 @@ from open_mechanic.monitor_tests import is_near_limit, read_monitor_tests
 from open_mechanic.pid_packs import load_packs
 from open_mechanic.report_html import render_report
 from open_mechanic.sensors import Reading, discover_sensors, label_for
+from open_mechanic.trends import load_all_scans
 
 SEVERITY_DE: dict[str, tuple[str, str]] = {
     "info": ("green", "OK / Info"),
@@ -602,7 +603,7 @@ def run_report(args: argparse.Namespace, console: Console) -> int:
         console.print(f"[red]{exc}[/red]")
         return 1
     out = getattr(args, "out", None) or path.with_suffix(".html")
-    out.write_text(render_report(report), encoding="utf-8")
+    out.write_text(render_report(report, load_all_scans()), encoding="utf-8")
     console.print(f"[green]Bericht geschrieben:[/green] {out}")
     if getattr(args, "open", False):
         import webbrowser

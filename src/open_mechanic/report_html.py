@@ -10,6 +10,7 @@ from open_mechanic.fullscan import PHASES, ScanReport
 from open_mechanic.logbook import load_logbook
 from open_mechanic.monitor_tests import is_near_limit
 from open_mechanic.sensors import label_for
+from open_mechanic.trends import TREND_CSS, render_trends_html, trend_series, vehicle_history
 
 SEVERITY_LABEL: dict[str, str] = {
     "info": "OK / Info",
@@ -225,7 +226,7 @@ def _hero_html(report: ScanReport, title: str, chips: list[str]) -> str:
     )
 
 
-def render_report(report: ScanReport) -> str:
+def render_report(report: ScanReport, history: list[ScanReport] | None = None) -> str:
     vehicle = report.vehicle or {}
     title = (
         " ".join(str(vehicle.get(k, "")) for k in ("year", "make", "model")).strip() or "Fahrzeug"
@@ -238,6 +239,8 @@ def render_report(report: ScanReport) -> str:
         _e(report.protocol),
     ]
     body: list[str] = [_hero_html(report, title, [m for m in meta if m])]
+    if history:
+        body.append(render_trends_html(trend_series(vehicle_history(report, history))))
     if report.diagnosis:
         body.append(_diagnosis_html(report.diagnosis))
 
@@ -320,6 +323,6 @@ def render_report(report: ScanReport) -> str:
     return (
         '<!doctype html><html lang="de"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
-        f"<title>Diagnosebericht {_e(title)}</title><style>{CSS}</style></head>"
+        f"<title>Diagnosebericht {_e(title)}</title><style>{CSS}{TREND_CSS}</style></head>"
         f"<body><main>{''.join(body)}</main></body></html>\n"
     )

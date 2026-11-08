@@ -16,6 +16,13 @@ from open_mechanic.compare import compare_scans, significant
 from open_mechanic.fullscan import PHASES, SCANS_DIR, ScanFileError, csv_text, list_scans, load_scan
 from open_mechanic.report_html import CSS, SEVERITY_LABEL, render_report
 from open_mechanic.sensors import label_for
+from open_mechanic.trends import (
+    TREND_CSS,
+    load_all_scans,
+    render_trends_html,
+    trend_series,
+    vehicle_history,
+)
 
 router = APIRouter()
 
@@ -31,7 +38,7 @@ def _page(title: str, body: str) -> str:
     return (
         '<!doctype html><html lang="de"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
-        f"<title>{escape(title)}</title><style>{CSS}</style></head>"
+        f"<title>{escape(title)}</title><style>{CSS}{TREND_CSS}</style></head>"
         f"<body><main>{body}</main></body></html>"
     )
 
@@ -76,6 +83,8 @@ def index() -> str:
             '<div class="scroll"><table><tr><th>Datum</th><th>Fahrzeug</th><th>Phasen</th>'
             f"<th>Fehler</th><th>Diagnose</th><th></th></tr>{''.join(rows)}</table></div>"
         )
+    if reports:
+        body.append(render_trends_html(trend_series(vehicle_history(reports[0], reports))))
     if len(reports) >= 2:
         newest, previous = reports[0], reports[1]
         changes = significant(compare_scans(previous, newest), limit=10)
@@ -97,7 +106,7 @@ def index() -> str:
 @router.get("/scans/{name}", response_class=HTMLResponse)
 def scan_report(name: str) -> str:
     try:
-        return render_report(load_scan(_scan_path(name)))
+        return render_report(load_scan(_scan_path(name)), load_all_scans())
     except ScanFileError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 

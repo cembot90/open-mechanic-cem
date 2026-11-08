@@ -208,6 +208,11 @@ seit dem vorletzten Scan:
 open-mechanic serve --open        # http://127.0.0.1:8765 (nur lokal erreichbar)
 ```
 
+**Verlaufs-Diagramme:** Sobald es mindestens zwei Scans desselben Autos gibt, zeigen Bericht und
+Weboberfläche den Verlauf von DPF-Differenzdruck, Regenerations-Trigger, Strecke zwischen
+Regenerationen, Ladedruck, Gemischanpassung und Bordspannung, jeweils aus der aussagekräftigsten
+Phase. Ein Scan alle paar Wochen reicht.
+
 **HTML-Bericht** (zum Ansehen oder für die Werkstatt, hell und dunkel):
 
 ```bash
