@@ -143,3 +143,19 @@ def load_all_scans() -> list[ScanReport]:
         except ScanFileError:
             continue
     return reports
+
+
+def format_series_for_prompt(series_list: list[Series], max_points: int = 8) -> str | None:
+    """Compact long-term history for the AI: one line per key value, oldest to newest."""
+    if not series_list:
+        return None
+    lines = ["Langzeit-Verlauf (alle Scans dieses Fahrzeugs, Ø der Phase, alt → neu):"]
+    for series in series_list:
+        points = series.points[-max_points:]
+        values = " → ".join(_fmt(value) for _, value in points)
+        unit = f" {series.unit}" if series.unit else ""
+        lines.append(
+            f"  {series.channel} [{series.phase}]: {values}{unit} "
+            f"({points[0][0]} … {points[-1][0]}, {len(series.points)} Scans)"
+        )
+    return "\n".join(lines)

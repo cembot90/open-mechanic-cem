@@ -58,7 +58,12 @@ from open_mechanic.monitor_tests import is_near_limit, read_monitor_tests
 from open_mechanic.pid_packs import load_packs
 from open_mechanic.report_html import render_report
 from open_mechanic.sensors import Reading, discover_sensors, label_for
-from open_mechanic.trends import load_all_scans
+from open_mechanic.trends import (
+    format_series_for_prompt,
+    load_all_scans,
+    trend_series,
+    vehicle_history,
+)
 
 SEVERITY_DE: dict[str, tuple[str, str]] = {
     "info": ("green", "OK / Info"),
@@ -363,7 +368,11 @@ def trend_for(report: ScanReport) -> str | None:
     previous = find_previous_scan(report)
     if previous is None:
         return None
-    return format_trend_for_prompt(previous, significant(compare_scans(previous, report)))
+    parts = [format_trend_for_prompt(previous, significant(compare_scans(previous, report)))]
+    long_term = format_series_for_prompt(trend_series(vehicle_history(report, load_all_scans())))
+    if long_term:
+        parts.append(long_term)
+    return "\n\n".join(parts)
 
 
 def diagnose_report(

@@ -112,3 +112,38 @@ def test_report_and_web_show_trends() -> None:
     client = TestClient(create_app())
     assert "Verlauf über alle Scans" in client.get("/").text
     assert "Verlauf über alle Scans" in client.get("/scans/scan-1.json").text
+
+
+def test_long_term_history_reaches_the_prompt() -> None:
+    from open_mechanic import scan_cli
+
+    assert trends.format_series_for_prompt([]) is None
+    series = trends.Series(
+        "DPF_BANK1_DELTA",
+        "revved",
+        "kPa",
+        [("2026-08-10", 9.8), ("2026-09-21", 14.6), ("2026-11-08", 21.3)],
+    )
+    text = trends.format_series_for_prompt([series], max_points=2)
+    assert text is not None
+    assert "DPF_BANK1_DELTA [revved]: 14.6 → 21.3 kPa (2026-09-21 … 2026-11-08, 3 Scans)" in text
+
+    for index, (day, delta) in enumerate((("2026-08-10", 9.8), ("2026-09-21", 14.6))):
+        report = _report(f"{day}T10:00:00", delta)
+        report.path = SCANS_DIR / f"scan-{index}.json"
+        save_scan(report)
+    trend = scan_cli.trend_for(_report("2026-11-08T10:00:00", 21.3))
+    assert trend is not None
+    assert "Veränderung gegenüber vorherigem Scan" in trend
+    assert "Langzeit-Verlauf" in trend and "9.8 → 14.6 → 21.3 kPa" in trend
+
+
+def test_trend_without_long_term_series() -> None:
+    from open_mechanic import scan_cli
+
+    plain = ScanReport(created_at="2026-09-01T10:00:00", vehicle=PASSAT, port="p", protocol="x")
+    save_scan(plain)
+    trend = scan_cli.trend_for(
+        ScanReport(created_at="2026-11-01T10:00:00", vehicle=PASSAT, port="p", protocol="x")
+    )
+    assert trend is not None and "Langzeit-Verlauf" not in trend
