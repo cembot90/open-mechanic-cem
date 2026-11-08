@@ -19,6 +19,7 @@ from open_mechanic.connection import OBDConnection
 from open_mechanic.dtc import DTCReader
 from open_mechanic.fullscan import latest_scan, load_scan
 from open_mechanic.local_store import VehicleProfile
+from open_mechanic.monitor_tests import is_near_limit, read_monitor_tests
 from open_mechanic.sensors import discover_sensors, read_all
 from tests.elm327_tcp_fake import FakeELM327Server, respond
 
@@ -81,6 +82,14 @@ def test_wifi_adapter_end_to_end(monkeypatch: pytest.MonkeyPatch) -> None:
 
         dtcs = DTCReader(connection).get_dtcs()
         assert [(d.code, d.status) for d in dtcs] == [("P2002", "confirmed")]
+
+        tests = read_monitor_tests(raw)
+        by_monitor = {row["monitor"]: row for row in tests}
+        assert set(by_monitor) == {"MONITOR_CATALYST_B1", "MONITOR_PM_FILTER_B1"}
+        pm = by_monitor["MONITOR_PM_FILTER_B1"]
+        assert (pm["value"], pm["min"], pm["max"], pm["passed"]) == (92.0, 0.0, 100.0, True)
+        assert pm["test"] == "TID_80" and pm["margin_percent"] == 8.0
+        assert is_near_limit(pm) and not is_near_limit(by_monitor["MONITOR_CATALYST_B1"])
         connection.disconnect()
 
     assert "ATZ" in server.commands
@@ -110,6 +119,7 @@ def test_full_scan_cli_over_tcp_adapter(tmp_path: Path, monkeypatch: pytest.Monk
 
     output = buffer.getvalue()
     assert "Fehlercodes: P2002" in output
+    assert "Mode 06:" in output and "2 Prüfergebnisse" in output
     path = latest_scan()
     assert path is not None
     report = load_scan(path)
@@ -120,3 +130,4 @@ def test_full_scan_cli_over_tcp_adapter(tmp_path: Path, monkeypatch: pytest.Monk
     assert idle["RPM"]["avg"] == 2500.0
     # revved at a "constant" 2500 rpm on the fake adapter, idle flags high rpm
     assert any("Leerlauf" in warning for warning in report.phases[0].warnings)
+    assert len(report.monitor_tests) == 2

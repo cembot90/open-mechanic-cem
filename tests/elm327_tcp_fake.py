@@ -41,13 +41,19 @@ MODE01: dict[int, list[int]] = {
 }
 DTC_STORED = [0x20, 0x02]  # P2002
 
+# Mode 06 MID -> 9-byte test blocks (MID, TID, UAS id, value, min, max); UAS 0x01 = raw count
+MODE06: dict[int, list[int]] = {
+    0x21: [0x21, 0x80, 0x01, *_u16(31), *_u16(0), *_u16(60)],  # catalyst B1: ok
+    0xB0: [0xB0, 0x80, 0x01, *_u16(92), *_u16(0), *_u16(100)],  # PM filter B1: near limit
+}
 
-def _bitmask(base: int) -> list[int]:
+
+def _bitmask(base: int, table: dict[int, list[int]] = MODE01) -> list[int]:
     bits = 0
-    for pid in MODE01:
+    for pid in table:
         if base < pid <= base + 32:
             bits |= 1 << (32 - (pid - base))
-    if any(pid > base + 32 for pid in MODE01):
+    if any(pid > base + 32 for pid in table):
         bits |= 1  # next bitmask PID supported
     return [(bits >> shift) & 0xFF for shift in (24, 16, 8, 0)]
 
@@ -84,6 +90,13 @@ def respond(command: str) -> list[str]:
             return _frames([0x41, pid, *_bitmask(pid)])
         if pid in MODE01:
             return _frames([0x41, pid, *MODE01[pid]])
+        return ["NO DATA"]
+    if cmd.startswith("06") and len(cmd) == 4:
+        mid = int(cmd[2:], 16)
+        if mid % 0x20 == 0:
+            return _frames([0x46, mid, *_bitmask(mid, MODE06)])
+        if mid in MODE06:
+            return _frames([0x46, *MODE06[mid]])
         return ["NO DATA"]
     if cmd == "03":
         return _frames([0x43, 0x01, *DTC_STORED])

@@ -19,6 +19,7 @@ from typing import Any
 import anthropic
 
 from open_mechanic.fullscan import ScanReport
+from open_mechanic.monitor_tests import format_monitor_tests_for_prompt
 from open_mechanic.sensors import LABELS_DE
 from open_mechanic.settings import Settings, load_settings
 
@@ -143,7 +144,9 @@ Erfinde keine Messwerte.
 6. Wenn ein Vergleich mit einem früheren Scan dabei ist: werte Trends aus \
 (z. B. steigender DPF-Differenzdruck = zunehmende Beladung, driftende Gemischanpassung). \
 Unterschiedliche Außentemperatur oder Motortemperatur können Abweichungen erklären.
-7. Wenn wichtige herstellerspezifische Werte fehlen (z. B. DPF-Rußmasse, Aschebeladung), \
+7. Mode-06-Prüfergebnisse: nicht bestandene Tests sind ein klarer Befund; bestandene Tests \
+knapp an der Grenze sind ein Frühwarnzeichen (z. B. Katalysator, DPF, Lambdasonde).
+8. Wenn wichtige herstellerspezifische Werte fehlen (z. B. DPF-Rußmasse, Aschebeladung), \
 nenne sie unter recommended_follow_up.
 
 Ausgabe:
@@ -210,6 +213,9 @@ def format_scan_for_prompt(report: ScanReport, settings: Settings, trend: str | 
         ]
         lines.append(f"Motorkontrollleuchte (MIL): {'AN' if mil_on else 'aus'}")
         lines.append("Readiness nicht abgeschlossen: " + (", ".join(incomplete) or "keine"))
+
+    if report.monitor_tests:
+        lines.append(format_monitor_tests_for_prompt(report.monitor_tests))
 
     if report.freeze_frame:
         lines.append("Freeze Frame:")

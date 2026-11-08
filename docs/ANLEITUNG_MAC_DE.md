@@ -80,7 +80,10 @@ Ablauf:
    NOx, Regenerationsstatus, Kilometerstand) und deine eigenen Sensor-Pakete.
    Es gibt **kein Limit** wie „max. 25 Sensoren“ – ein Durchlauf dauert bei vielen
    Sensoren nur etwas länger.
-2. Fehlercodes, Readiness-Monitore, Freeze-Frame und VIN werden gelesen.
+2. Fehlercodes, Readiness-Monitore, Freeze-Frame, VIN und die **Mode-06-Prüfergebnisse**
+   werden gelesen. Mode 06 enthält die Selbsttests des Motorsteuergeräts (Katalysator,
+   Lambdasonden, AGR, Partikelfilter …) mit Grenzwerten. Tests knapp an der Grenze sind ein
+   Frühwarnzeichen, noch bevor die Motorkontrollleuchte angeht (nur bei CAN-Fahrzeugen).
 3. Drei Phasen, jeweils mit Anleitung und Enter zum Starten (`s` = überspringen):
 
    | Phase | Was du machst | Standarddauer |

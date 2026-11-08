@@ -52,6 +52,7 @@ from open_mechanic.fullscan import (
     save_scan,
 )
 from open_mechanic.local_store import VehicleProfile
+from open_mechanic.monitor_tests import is_near_limit, read_monitor_tests
 from open_mechanic.pid_packs import load_packs
 from open_mechanic.report_html import render_report
 from open_mechanic.sensors import Reading, discover_sensors, label_for
@@ -205,6 +206,7 @@ def run_scan(args: argparse.Namespace, console: Console, profile: VehicleProfile
             status_cmd = getattr(obd.commands, "STATUS", None)
             readiness = _readiness_rows(raw, "STATUS", status_cmd) if status_cmd is not None else []
             freeze_frame = _query_named_commands(raw, FREEZE_FRAME_COMMANDS)
+            monitor_tests = read_monitor_tests(raw)
 
         sources = Counter(sensor.source for sensor in sensors)
         console.print(
@@ -213,6 +215,13 @@ def run_scan(args: argparse.Namespace, console: Console, profile: VehicleProfile
             + ", ".join(f"{source}: {count}" for source, count in sources.items())
             + ")[/dim]"
         )
+        if monitor_tests:
+            failed = sum(1 for row in monitor_tests if not row["passed"])
+            near = sum(1 for row in monitor_tests if is_near_limit(row))
+            console.print(
+                f"[bold]Mode 06:[/bold] {len(monitor_tests)} Prüfergebnisse, "
+                f"[red]{failed} nicht bestanden[/red], [yellow]{near} knapp[/yellow]"
+            )
         if dtcs:
             console.print(
                 f"[red]Fehlercodes:[/red] {', '.join(f'{d.code} ({d.status})' for d in dtcs)}"
@@ -229,6 +238,7 @@ def run_scan(args: argparse.Namespace, console: Console, profile: VehicleProfile
             dtcs=[asdict(dtc) for dtc in dtcs],
             readiness=readiness,
             freeze_frame=[row for row in freeze_frame if row.get("status") == "ok"],
+            monitor_tests=monitor_tests,
             notes=getattr(args, "notes", None),
         )
 

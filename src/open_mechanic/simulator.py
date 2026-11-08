@@ -43,6 +43,19 @@ class SimResponse:
         return self.value is None
 
 
+def _monitor(tid: int, value: float, low: float, high: float) -> SimpleNamespace:
+    test = SimpleNamespace(
+        tid=tid,
+        name="Unknown",
+        desc="Unknown",
+        value=value,
+        min=low,
+        max=high,
+        passed=low <= value <= high,
+    )
+    return SimpleNamespace(tests=[test])
+
+
 def is_sim_port(port: str) -> bool:
     return port.lower().startswith(SIM_SCHEME)
 
@@ -172,6 +185,8 @@ class SimulatedOBD:
             "GET_DTC": lambda: [("P2002", "")] if dpf else [],
             "GET_CURRENT_DTC": lambda: [("P0171", "")] if lean else [],
             "VIN": lambda: "WVWZZZ1KZSIMULATE",
+            "MONITOR_CATALYST_B1": lambda: _monitor(0x80, 0.31, 0.0, 0.6),
+            "MONITOR_PM_FILTER_B1": lambda: _monitor(0x80, 9.2 if dpf else 3.1, 0.0, 10.0),
             "STATUS": lambda: SimpleNamespace(
                 MIL=dpf,
                 DTC_count=1 if dpf else 0,
@@ -189,6 +204,7 @@ class SimulatedOBD:
                 "DPF_BANK1",
                 "DPF_TEMP",
                 "DIESEL_AFTERTREATMENT",
+                "MONITOR_PM_FILTER_B1",
             ):
                 handlers.pop(name)
         return handlers

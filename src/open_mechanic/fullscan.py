@@ -220,6 +220,7 @@ class ScanReport:
     dtcs: list[dict[str, Any]] = field(default_factory=list)
     readiness: list[dict[str, Any]] = field(default_factory=list)
     freeze_frame: list[dict[str, Any]] = field(default_factory=list)
+    monitor_tests: list[dict[str, Any]] = field(default_factory=list)
     phases: list[PhaseResult] = field(default_factory=list)
     diagnosis: dict[str, Any] | None = None
     notes: str | None = None

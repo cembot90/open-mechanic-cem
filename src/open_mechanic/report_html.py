@@ -161,6 +161,22 @@ def render_report(report: ScanReport) -> str:
     else:
         body.append('<p class="info">Keine Fehlercodes gespeichert.</p>')
 
+    if report.monitor_tests:
+        body.append("<h2>Mode-06-Prüfergebnisse</h2>")
+        test_rows = "".join(
+            f"<tr><td>{_e(t.get('monitor_desc') or t.get('monitor'))}</td><td>{_e(t.get('test'))}</td>"
+            f'<td class="num">{_num(t.get("value"))}</td>'
+            f'<td class="num">{_num(t.get("min"))} … {_num(t.get("max"))}</td>'
+            f"<td>{_e(t.get('unit') or '')}</td>"
+            f'<td class="{"normal" if t.get("passed") else "kritisch"}">'
+            f"{'bestanden' if t.get('passed') else 'NICHT bestanden'}</td></tr>"
+            for t in report.monitor_tests
+        )
+        body.append(
+            '<div class="scroll"><table><tr><th>Monitor</th><th>Test</th><th>Wert</th>'
+            f"<th>Grenzen</th><th>Einheit</th><th>Ergebnis</th></tr>{test_rows}</table></div>"
+        )
+
     for phase in report.phases:
         body.append(
             f'<h2>{_e(phase.title)}</h2><p class="muted">{phase.duration_s:g} s · '
