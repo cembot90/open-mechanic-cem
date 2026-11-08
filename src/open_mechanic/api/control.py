@@ -90,6 +90,7 @@ class ControlSession:
         engine_factory: Callable[[], Any] | None = None,
         loop_runner: Runner | None = None,
         drive_interval: float = 2.0,
+        chat_factory: Callable[[], Any] | None = None,
     ):
         self.lock = threading.RLock()
         self.runner = runner or _thread_runner
@@ -103,6 +104,7 @@ class ControlSession:
         self.stop_requested = False
         self.skipped: list[str] = []
         self.battery: dict[str, dict[str, Any]] = {}
+        self.chat_factory = chat_factory
         self.loop_runner = loop_runner or _thread_runner
         self.drive_interval = drive_interval
         self.drive: dict[str, Any] | None = None
@@ -445,6 +447,16 @@ class DiagnoseRequest(BaseModel):
     file: str | None = None
 
 
+class ChatMessage(BaseModel):
+    role: str
+    content: str
+
+
+class ChatRequest(BaseModel):
+    file: str | None = None
+    messages: list[ChatMessage] = Field(min_length=1, max_length=30)
+
+
 class ProfileRequest(BaseModel):
     year: int = Field(ge=1980, le=2100)
     make: str = Field(min_length=1, max_length=60)
@@ -532,6 +544,30 @@ def build_router(session: ControlSession) -> APIRouter:
     def diagnose(request: DiagnoseRequest) -> dict[str, Any]:
         session.diagnose(request.file)
         return session.status()
+
+    @router.post("/chat")
+    def chat(request: ChatRequest) -> dict[str, Any]:
+        import anthropic
+
+        from open_mechanic.ai.chat import ChatEngine, ChatError, build_context
+        from open_mechanic.api.web import _scan_path
+        from open_mechanic.fullscan import latest_scan, load_scan
+        from open_mechanic.scan_cli import trend_for
+
+        path = _scan_path(request.file) if request.file else latest_scan()
+        report = load_scan(path) if path is not None else None
+        try:
+            engine = session.chat_factory() if session.chat_factory else ChatEngine()
+            context = build_context(report, engine.settings, trend_for(report) if report else None)
+            answer = engine.ask(context, [m.model_dump() for m in request.messages])
+        except ChatError as exc:
+            raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
+        except anthropic.AnthropicError as exc:
+            raise HTTPException(
+                status_code=401,
+                detail="Kein API-Schlüssel: ANTHROPIC_API_KEY in der .env eintragen",
+            ) from exc
+        return {"answer": answer, "file": path.name if path else None}
 
     @router.get("/profile")
     def get_profile() -> dict[str, Any] | None:

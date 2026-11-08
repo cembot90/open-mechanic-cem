@@ -154,6 +154,15 @@ th { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spa
 .tile .v { font-size: 28px; font-weight: 900; font-variant-numeric: tabular-nums; }
 .tile .l { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .08em; font-weight: 700; }
 .tile.bad .v { color: var(--crit); } .tile.warn .v { color: var(--warn); } .tile.good .v { color: var(--ok); }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+.chip-q { border: 1px solid var(--line); background: var(--card2); border-radius: 999px; padding: 6px 12px; cursor: pointer; font-size: 13px; font-weight: 600; }
+.chip-q:hover { border-color: var(--red); }
+.chat { display: flex; flex-direction: column; gap: 10px; max-height: 60vh; overflow-y: auto; }
+.msg-u, .msg-a { padding: 12px 14px; border-radius: 14px; max-width: 85%; white-space: pre-wrap; line-height: 1.55; }
+.msg-u { align-self: flex-end; background: linear-gradient(180deg, var(--red2), var(--red)); color: #fff; border-bottom-right-radius: 4px; }
+.msg-a { align-self: flex-start; background: var(--card2); border: 1px solid var(--line); border-bottom-left-radius: 4px; }
+.msg-a.pending { color: var(--muted); font-style: italic; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 .code { font-weight: 800; color: var(--red2); font-variant-numeric: tabular-nums; }
 .toast { position: fixed; right: 16px; bottom: 16px; max-width: 360px; padding: 12px 16px; border-radius: 12px; background: var(--card);
   border: 1px solid var(--line); border-left: 4px solid var(--red); box-shadow: 0 10px 30px rgba(0,0,0,.35); display: none; z-index: 20; }
@@ -177,6 +186,7 @@ footer { color: var(--muted); font-size: 12px; padding: 20px 0 40px; border-top:
     <button data-view="scan">Komplett-Scan</button>
     <button data-view="dpf">DPF</button>
     <button data-view="reports">Berichte</button>
+    <button data-view="ask">Fragen</button>
     <button data-view="logbook">Logbuch</button>
     <button data-view="settings">Einstellungen</button>
   </nav>
@@ -270,6 +280,25 @@ footer { color: var(--muted); font-size: 12px; padding: 20px 0 40px; border-top:
     <h2>Berichte</h2>
     <p class="muted small">Berichte öffnen sich in einem neuen Tab. <a href="/scans" target="_blank" rel="noopener">Verlauf &amp; Vergleich</a></p>
     <div id="reports"></div>
+  </section>
+
+  <!-- ===================== ASK CLAUDE ===================== -->
+  <section class="view" id="view-ask">
+    <h2>Fragen an Claude <span class="tag">kennt deinen Scan</span></h2>
+    <div class="card">
+      <div class="row">
+        <div><label for="ask-scan">Bezug</label><select id="ask-scan"></select></div>
+        <div style="flex:0 0 auto"><button class="btn btn-ghost btn-small" id="ask-clear" type="button">Neues Gespräch</button></div>
+      </div>
+      <div class="chips" id="ask-chips"></div>
+      <div id="chat" class="chat" aria-live="polite"></div>
+      <form id="ask-form" class="row" style="margin-top:12px">
+        <div style="flex:5 1 260px"><label for="ask-input" class="sr">Frage</label>
+          <textarea id="ask-input" rows="2" maxlength="4000" placeholder="z. B. Kann ich mit dem Befund noch 800 km in den Urlaub fahren?"></textarea></div>
+        <div style="flex:0 0 auto"><button class="btn btn-red" type="submit" id="ask-send">Fragen</button></div>
+      </form>
+      <p class="small muted">Claude bekommt alle Messwerte, die Diagnose, Verlauf, Logbuch, Wartung und DPF-Statistik als Kontext. Jede Frage kostet ein paar Cent API-Guthaben. Das Gespräch wird nicht gespeichert.</p>
+    </div>
   </section>
 
   <!-- ===================== LOGBOOK ===================== -->
@@ -379,6 +408,7 @@ function show(view) {
   for (const s of document.querySelectorAll("section.view")) s.classList.toggle("active", s.id === "view-" + view);
   if (view === "reports") loadReports();
   if (view === "dpf") loadDpf();
+  if (view === "ask") loadAsk();
   if (view === "logbook") loadLogbook();
   if (view === "settings") loadSettings();
   if (view === "scan") { LAST_SCAN_KEY = ""; renderScan(); }
@@ -652,6 +682,43 @@ function renderDone(body, s, job) {
   body.append(card);
 }
 async function startDiagnose(file) { try { renderStatus(await api("/api/control/diagnose", { file })); } catch (e) { toast(e.message); } }
+
+/* ---------- ask claude ---------- */
+let CHAT = [];
+const QUESTIONS = ["Wie dringend ist das wirklich?", "Kann ich damit noch weite Strecken fahren?", "Was kann ich selbst prüfen?", "Was soll ich die Werkstatt fragen?", "Wie schone ich den Partikelfilter?"];
+function renderChat() {
+  const box = $("#chat"); box.textContent = "";
+  for (const m of CHAT) box.append(el("div", { class: m.role === "user" ? "msg-u" : "msg-a" + (m.pending ? " pending" : ""), text: m.content.replace(/\*\*/g, "") }));
+  box.scrollTop = box.scrollHeight;
+}
+async function loadAsk() {
+  const chips = $("#ask-chips"); chips.textContent = "";
+  for (const q of QUESTIONS) chips.append(el("button", { class: "chip-q", type: "button", onclick: () => ask(q), text: q }));
+  try {
+    const scans = (await api("/api/scans")).reverse(); const sel = $("#ask-scan"); const keep = sel.value; sel.textContent = "";
+    if (!scans.length) sel.append(el("option", { value: "", text: "Noch kein Scan – nur Logbuch/Wartung/DPF" }));
+    for (const sc of scans) sel.append(el("option", { value: sc.file, text: `${sc.created_at.replace("T", " ")}${sc.severity ? " · " + (SEV[sc.severity] || sc.severity) : ""}` }));
+    if (keep) sel.value = keep;
+  } catch (_) {}
+  renderChat();
+}
+async function ask(question) {
+  const q = (question || "").trim(); if (!q || CHAT.some((m) => m.pending)) return;
+  CHAT.push({ role: "user", content: q }, { role: "assistant", content: "Claude denkt…", pending: true }); renderChat();
+  $("#ask-send").disabled = true;
+  try {
+    const messages = CHAT.filter((m) => !m.pending).map(({ role, content }) => ({ role, content }));
+    const res = await api("/api/control/chat", { file: $("#ask-scan").value || null, messages });
+    CHAT[CHAT.length - 1] = { role: "assistant", content: res.answer };
+  } catch (e) {
+    CHAT.splice(CHAT.length - 2, 2); toast(e.message); $("#ask-input").value = q;
+  }
+  $("#ask-send").disabled = false; renderChat();
+}
+$("#ask-form").addEventListener("submit", (e) => { e.preventDefault(); const q = $("#ask-input").value; $("#ask-input").value = ""; ask(q); });
+$("#ask-input").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("#ask-form").requestSubmit(); } });
+$("#ask-clear").onclick = () => { CHAT = []; renderChat(); };
+$("#ask-scan").addEventListener("change", () => { CHAT = []; renderChat(); });
 
 /* ---------- reports ---------- */
 async function loadReports() {
