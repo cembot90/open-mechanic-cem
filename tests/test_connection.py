@@ -329,3 +329,43 @@ def test_connect_sim_port_uses_simulator(monkeypatch: pytest.MonkeyPatch) -> Non
     assert raw is not None and raw.protocol_name() == "Simulator (dpf)"
     obd_connection.disconnect()
     assert obd_connection.get_status() is ConnectionStatus.DISCONNECTED
+
+
+def test_protocol_cache_helpers(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert connection.cached_protocol("socket://x:1") is None
+    connection.remember_protocol("socket://x:1", "6")
+    connection.remember_protocol("socket://x:1", "6")  # unchanged -> no rewrite needed
+    assert connection.cached_protocol("socket://x:1") == "6"
+
+    connection.PROTOCOL_CACHE_PATH.write_text("[1]", encoding="utf-8")
+    assert connection.cached_protocol("socket://x:1") is None
+
+    def broken_write(*args: object, **kwargs: object) -> None:
+        raise OSError("read-only")
+
+    monkeypatch.setattr(type(connection.PROTOCOL_CACHE_PATH), "write_text", broken_write)
+    connection.remember_protocol("socket://y:1", "7")  # logged, not raised
+
+
+def test_failed_cached_protocol_falls_back_to_auto(monkeypatch: pytest.MonkeyPatch) -> None:
+    protocols: list[object] = []
+
+    class FakeOBD:
+        def __init__(self, **kwargs: object) -> None:
+            protocols.append(kwargs["protocol"])
+            self.ok = kwargs["protocol"] is None
+
+        def is_connected(self) -> bool:
+            return self.ok
+
+        def protocol_name(self) -> str:
+            return "CAN"
+
+        def protocol_id(self) -> str:
+            return "8"
+
+    monkeypatch.setattr(connection.obd, "OBD", FakeOBD)
+    connection.remember_protocol("/dev/test", "6")
+    assert OBDConnection(port="/dev/test", max_retries=1).connect() is True
+    assert protocols == ["6", None]
+    assert connection.cached_protocol("/dev/test") == "8"

@@ -131,3 +131,22 @@ def test_full_scan_cli_over_tcp_adapter(tmp_path: Path, monkeypatch: pytest.Monk
     # revved at a "constant" 2500 rpm on the fake adapter, idle flags high rpm
     assert any("Leerlauf" in warning for warning in report.phases[0].warnings)
     assert len(report.monitor_tests) == 2
+
+
+def test_protocol_is_remembered_between_connections(monkeypatch: pytest.MonkeyPatch) -> None:
+    from open_mechanic import connection as conn_module
+
+    monkeypatch.delenv("OBD_PORT", raising=False)
+    with FakeELM327Server() as server:
+        port = f"127.0.0.1:{server.port}"
+        first = OBDConnection(port=port, max_retries=1, timeout=5)
+        assert first.connect() is True
+        first.disconnect()
+        assert "ATSP0" in server.commands  # auto-detection the first time
+        assert conn_module.cached_protocol(f"socket://{port}") == "6"
+
+        server.commands.clear()
+        second = OBDConnection(port=port, max_retries=1, timeout=5)
+        assert second.connect() is True
+        second.disconnect()
+        assert "ATTP6" in server.commands and "ATSP0" not in server.commands

@@ -3,6 +3,7 @@ from __future__ import annotations
 # pyright: reportMissingTypeStubs=false
 import enum
 import glob
+import json
 import logging
 import os
 import platform
@@ -16,6 +17,7 @@ import serial
 from dotenv import load_dotenv
 from serial.tools import list_ports
 
+from open_mechanic.local_store import LOCAL_DATA_DIR
 from open_mechanic.simulator import is_sim_port, open_simulator
 
 _ = load_dotenv()
@@ -39,6 +41,34 @@ WIFI_ADAPTER_ADDRESSES: list[tuple[str, int]] = [
 WIFI_PORT_KEYWORD = "wifi"
 _NETWORK_SCHEMES = ("socket://", "rfc2217://")
 _HOST_PORT_RE = re.compile(r"^[A-Za-z0-9.\-]+:\d{1,5}$")
+
+
+PROTOCOL_CACHE_PATH = LOCAL_DATA_DIR / "adapter_protocols.json"
+
+
+def _load_protocol_cache() -> dict[str, str]:
+    try:
+        payload = json.loads(PROTOCOL_CACHE_PATH.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return {str(k): str(v) for k, v in payload.items()} if isinstance(payload, dict) else {}
+
+
+def cached_protocol(port: str) -> str | None:
+    """Protocol id that worked last time on *port* - skips the slow auto-detection."""
+    return _load_protocol_cache().get(port)
+
+
+def remember_protocol(port: str, protocol_id: str) -> None:
+    cache = _load_protocol_cache()
+    if cache.get(port) == protocol_id:
+        return
+    cache[port] = protocol_id
+    try:
+        PROTOCOL_CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
+        PROTOCOL_CACHE_PATH.write_text(json.dumps(cache, indent=2) + "\n", encoding="utf-8")
+    except OSError as exc:
+        logger.debug("Could not store protocol cache: %s", exc)
 
 
 class ConnectionStatus(enum.Enum):
@@ -189,18 +219,33 @@ class OBDConnection:
             self._status = ConnectionStatus.CONNECTED
             logger.info("Connected to simulated vehicle %s", port)
             return True
-        for attempt in range(1, self._max_retries + 1):
+        cached = None if self._protocol is not None else cached_protocol(port)
+        if cached is not None:
+            logger.info("Trying remembered protocol %s for %s", cached, port)
+            if self._connect_with(port, cached, retries=1):
+                return True
+        if not self._connect_with(port, self._protocol, retries=self._max_retries):
+            return False
+        if self._protocol is None and self._connection is not None:
+            protocol_id = getattr(self._connection, "protocol_id", lambda: None)()
+            if protocol_id:
+                remember_protocol(port, str(protocol_id))
+        return True
+
+    def _connect_with(self, port: str, protocol: str | None, retries: int) -> bool:
+        self._status = ConnectionStatus.CONNECTING
+        for attempt in range(1, retries + 1):
             logger.info(
                 "Connecting to OBD adapter on %s (attempt %s/%s)",
                 port,
                 attempt,
-                self._max_retries,
+                retries,
             )
             try:
                 connection = obd.OBD(
                     portstr=port,
                     baudrate=self._baudrate or 0,
-                    protocol=self._protocol,
+                    protocol=protocol,
                     timeout=self._timeout,
                     check_voltage=False,
                 )
@@ -221,7 +266,7 @@ class OBDConnection:
 
             self._connection = None
 
-            if attempt < self._max_retries:
+            if attempt < retries:
                 if attempt == 1:
                     delay_seconds = 0.5
                 elif attempt == 2:
@@ -235,7 +280,7 @@ class OBDConnection:
         logger.error(
             "Failed to connect to OBD adapter on %s after %s attempts",
             port,
-            self._max_retries,
+            retries,
         )
         return False
 
