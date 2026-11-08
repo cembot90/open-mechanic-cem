@@ -70,7 +70,7 @@ def test_format_diagnostic_prompt_includes_vehicle_dtcs_and_sensors() -> None:
 
     prompt = format_diagnostic_prompt(vehicle, dtcs, snapshot)
 
-    assert "Vehicle: 2018 Ford F-150 (85,000 miles) | VIN: 1FTFW1E58JFC12345" in prompt
+    assert "Vehicle: 2018 Ford F-150 (85,000 miles) | VIN: 1FTFW1E58JF******" in prompt
     assert "Fault Codes (1):" in prompt
     assert "  - P0420: Catalyst system efficiency below threshold [warning, emissions]" in prompt
     assert "Live Sensor Data:\n  RPM: 750 rpm" in prompt

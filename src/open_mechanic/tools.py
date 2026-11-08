@@ -30,6 +30,7 @@ from open_mechanic.local_store import (
 from open_mechanic.reader import SENSOR_COMMANDS, SensorPoller, SensorValue
 from open_mechanic.scan_cli import (
     add_scan_parsers,
+    run_backup,
     run_ble_scan,
     run_check,
     run_compare,
@@ -39,6 +40,7 @@ from open_mechanic.scan_cli import (
     run_logbook,
     run_pid_test,
     run_report,
+    run_restore,
     run_scan,
     run_serve,
 )
@@ -219,6 +221,10 @@ def main(argv: list[str] | None = None) -> int:
         return run_report(args, console)
     if args.command == "ble-scan":
         return run_ble_scan(args, console)
+    if args.command == "backup":
+        return run_backup(args, console)
+    if args.command == "restore":
+        return run_restore(args, console)
     if args.command == "serve":
         return run_serve(args, console)
     if args.command == "logbook":

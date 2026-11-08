@@ -135,6 +135,11 @@ def add_scan_parsers(subparsers: Any, add_connection_args: Any) -> None:
     pid_test.add_argument("--header", default="7E0", help="Steuergerät-Header (Standard 7E0)")
     pid_test.add_argument("--formula", default=None, help="Formel testen, z. B. (A*256+B)/100")
 
+    backup = subparsers.add_parser("backup", help="Alle eigenen Daten als ZIP sichern (ohne .env)")
+    backup.add_argument("--out", type=Path, default=None, help="Ziel-ZIP")
+    restore = subparsers.add_parser("restore", help="Backup-ZIP wiederherstellen")
+    restore.add_argument("file", type=Path, help="Backup-ZIP")
+
     logbook = subparsers.add_parser("logbook", help="Wartungs-Logbuch anzeigen oder ergänzen")
     logbook.add_argument("text", nargs="?", default=None, help='Eintrag, z. B. "Ölwechsel 5W-30"')
     logbook.add_argument("--km", type=int, default=None, help="Kilometerstand")
@@ -835,4 +840,26 @@ def run_serve(args: argparse.Namespace, console: Console, runner: Any = None) ->
 
         webbrowser.open(url)
     (runner or uvicorn.run)(create_app(), host="127.0.0.1", port=port, log_level="warning")
+    return 0
+
+
+def run_backup(args: argparse.Namespace, console: Console) -> int:
+    from open_mechanic.backup import create_backup
+
+    path = create_backup(getattr(args, "out", None))
+    console.print(
+        f"[green]Backup gespeichert:[/green] {path} [dim](ohne .env / API-Schlüssel)[/dim]"
+    )
+    return 0
+
+
+def run_restore(args: argparse.Namespace, console: Console) -> int:
+    from open_mechanic.backup import BackupError, restore_backup
+
+    try:
+        count = restore_backup(args.file)
+    except BackupError as exc:
+        console.print(f"[red]{rich_escape(str(exc))}[/red]")
+        return 1
+    console.print(f"[green]{count} Dateien wiederhergestellt[/green] nach local_data/")
     return 0

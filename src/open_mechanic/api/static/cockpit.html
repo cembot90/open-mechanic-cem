@@ -247,6 +247,12 @@ footer { color: var(--muted); font-size: 12px; padding: 20px 0 40px; border-top:
     </div>
     <h2>KI-Diagnose</h2>
     <div class="card" id="ai-card"></div>
+    <h2>Datenschutz &amp; Backup</h2>
+    <div class="card">
+      <p id="vin-note" class="muted small"></p>
+      <p class="muted small">Alle Daten liegen nur auf diesem Rechner im Ordner <code>local_data</code>. Das Backup enthält Scans, Logbuch, Profil, Sensor-Pakete und Wartungsdaten – aber nie die <code>.env</code> mit deinem API-Schlüssel. Wiederherstellen im Terminal: <code>open-mechanic restore DATEI.zip</code></p>
+      <a class="btn btn-ghost" href="/api/control/backup">Backup herunterladen</a>
+    </div>
     <h2>Darstellung</h2>
     <div class="card row">
       <div><label for="theme">Farbschema</label>
@@ -571,6 +577,9 @@ $("#log-form").addEventListener("submit", async (e) => {
 async function loadSettings() {
   const p = STATUS && STATUS.profile;
   if (p) { $("#p-year").value = p.year; $("#p-make").value = p.make; $("#p-model").value = p.model; $("#p-km").value = p.mileage ?? ""; }
+  $("#vin-note").textContent = STATUS && STATUS.send_full_vin
+    ? "VIN: wird vollständig an Claude gesendet (OM_SEND_FULL_VIN=true in der .env)."
+    : "VIN: An Claude gehen nur Hersteller, Modell und Werk (Stellen 1–11) – die Seriennummer wird ausgeblendet. Ändern mit OM_SEND_FULL_VIN=true in der .env.";
   const card = $("#ai-card"); card.textContent = "";
   card.append(el("p", {}, "Status: ", el("strong", { class: STATUS && STATUS.api_key ? "sev-info" : "sev-warning", text: STATUS && STATUS.api_key ? "API-Schlüssel gefunden" : "Kein API-Schlüssel" })),
     el("p", { class: "muted small", text: `Modell: ${STATUS ? STATUS.model : "–"}. Schlüssel und Modell stehen in der .env (ANTHROPIC_API_KEY, OM_SCAN_MODEL) – aus Sicherheitsgründen nicht über den Browser änderbar. Selbsttest im Terminal: open-mechanic check` }));

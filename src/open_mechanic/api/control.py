@@ -17,6 +17,7 @@ from dataclasses import asdict
 from typing import Any
 
 from fastapi import APIRouter, HTTPException
+from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from open_mechanic.connection import OBDConnection, probe_wifi_adapters, scan_ports
@@ -166,6 +167,7 @@ class ControlSession:
             "profile": asdict(profile) if profile else None,
             "api_key": bool(os.getenv("ANTHROPIC_API_KEY")),
             "model": load_settings().model,
+            "send_full_vin": load_settings().send_full_vin,
             "phases": [
                 {
                     "key": p.key,
@@ -413,6 +415,21 @@ def build_router(session: ControlSession) -> APIRouter:
         )
         save_vehicle_profile(profile)
         return asdict(profile)
+
+    @router.get("/backup")
+    def backup() -> Response:
+        from datetime import datetime
+
+        from open_mechanic.backup import backup_bytes
+
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        return Response(
+            backup_bytes(),
+            media_type="application/zip",
+            headers={
+                "Content-Disposition": f'attachment; filename="open-mechanic-backup-{stamp}.zip"'
+            },
+        )
 
     @router.get("/logbook")
     def logbook() -> list[dict[str, Any]]:

@@ -22,7 +22,7 @@ from open_mechanic.fullscan import ScanReport
 from open_mechanic.logbook import format_logbook_for_prompt, load_logbook
 from open_mechanic.monitor_tests import format_monitor_tests_for_prompt
 from open_mechanic.sensors import LABELS_DE
-from open_mechanic.settings import Settings, load_settings
+from open_mechanic.settings import Settings, load_settings, mask_vin
 
 logger = logging.getLogger(__name__)
 
@@ -199,7 +199,8 @@ def format_scan_for_prompt(report: ScanReport, settings: Settings, trend: str | 
     else:
         lines.append("Fahrzeug: unbekannt")
     if report.vin:
-        lines.append(f"VIN: {report.vin}")
+        vin = report.vin if settings.send_full_vin else mask_vin(report.vin)
+        lines.append(f"VIN: {vin}")
     lines.append(f"Protokoll: {report.protocol}")
     lines.append(
         f"Gefundene Sensoren: {report.sensor_count} "

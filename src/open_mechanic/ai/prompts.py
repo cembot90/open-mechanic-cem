@@ -9,6 +9,7 @@ from typing import Any
 
 from open_mechanic.db.models import VehicleProfile
 from open_mechanic.dtc import DTCCode
+from open_mechanic.settings import load_settings, mask_vin
 
 DIAGNOSTIC_SYSTEM_PROMPT: str = """\
 You are an expert automotive technician with deep knowledge of OBD-II diagnostics, \
@@ -124,7 +125,9 @@ def format_diagnostic_prompt(
     Returns:
         A formatted prompt string ready to send as the user message.
     """
-    vin_line: str = f" | VIN: {vehicle.vin}" if vehicle.vin is not None else ""
+    settings = load_settings()
+    vin = vehicle.vin if settings.send_full_vin else mask_vin(vehicle.vin)
+    vin_line: str = f" | VIN: {vin}" if vin is not None else ""
     vehicle_line = (
         f"Vehicle: {vehicle.year} {vehicle.make} {vehicle.model}"
         f" ({vehicle.mileage:,} miles){vin_line}"

@@ -100,7 +100,7 @@ def test_format_scan_for_prompt_full() -> None:
     text = format_scan_for_prompt(_report(), Settings())
 
     assert "Fahrzeug: 2016 VW Passat, 187.000 km" in text
-    assert "VIN: WVWZZZ1KZSIMULATE" in text
+    assert "VIN: WVWZZZ1KZSI******" in text
     assert "standard: 13, extended: 6" in text
     assert "Notiz des Fahrers: Ruckelt beim Beschleunigen" in text
     assert "P2002 [confirmed]: DPF efficiency" in text
