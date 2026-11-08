@@ -5,6 +5,7 @@ from __future__ import annotations
 from html import escape
 from typing import Any
 
+from open_mechanic.dtc_texts import german_text, load_dtc_texts
 from open_mechanic.fullscan import PHASES, ScanReport
 from open_mechanic.sensors import label_for
 
@@ -148,10 +149,15 @@ def render_report(report: ScanReport) -> str:
         body.append(_diagnosis_html(report.diagnosis))
 
     body.append("<h2>Fehlercodes</h2>")
+    explained = {
+        str(item.get("code", "")).upper(): str(item.get("meaning", ""))
+        for item in (report.diagnosis or {}).get("dtc_explanations") or []
+    }
+    known = load_dtc_texts()
     if report.dtcs:
         rows = "".join(
             f"<tr><td><strong>{_e(d.get('code'))}</strong></td><td>{_e(d.get('status'))}</td>"
-            f"<td>{_e(d.get('description'))}</td></tr>"
+            f"<td>{_e(explained.get(str(d.get('code')).upper()) or german_text(str(d.get('code')), str(d.get('description')), known))}</td></tr>"
             for d in report.dtcs
         )
         body.append(

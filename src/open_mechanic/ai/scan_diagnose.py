@@ -69,6 +69,15 @@ DIAGNOSIS_SCHEMA: dict[str, Any] = {
         "urgency": {"type": "string", "enum": URGENCIES},
         "recommended_follow_up": {"type": "array", "items": {"type": "string"}},
         "data_quality_notes": {"type": "array", "items": {"type": "string"}},
+        "dtc_explanations": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {"code": {"type": "string"}, "meaning": {"type": "string"}},
+                "required": ["code", "meaning"],
+                "additionalProperties": False,
+            },
+        },
     },
     "required": [
         "severity",
@@ -83,6 +92,7 @@ DIAGNOSIS_SCHEMA: dict[str, Any] = {
         "urgency",
         "recommended_follow_up",
         "data_quality_notes",
+        "dtc_explanations",
     ],
     "additionalProperties": False,
 }
@@ -116,6 +126,7 @@ class ScanDiagnosis:
     model: str
     created_at: str = field(default_factory=lambda: datetime.now().isoformat(timespec="seconds"))
     disclaimer: str = DISCLAIMER_DE
+    dtc_explanations: list[dict[str, str]] = field(default_factory=list)
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> ScanDiagnosis:
@@ -159,6 +170,9 @@ next_service | monitor.
 - notable_readings[].assessment: normal | auffaellig | kritisch. \
 Nutze die Sensor-Namen aus den Daten.
 - Mindestens zwei likely_causes und zwei repair_steps, sofern es einen Befund gibt.
+- dtc_explanations: für JEDEN gemeldeten Fehlercode eine kurze Bedeutung in der Ausgabesprache \
+(SAE-Standardbedeutung; bei herstellerspezifischen Codes die Bedeutung für diese Marke, \
+falls bekannt, sonst "herstellerspezifisch"). Leere Liste, wenn keine Codes.
 """
 
 

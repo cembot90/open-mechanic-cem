@@ -39,6 +39,7 @@ from open_mechanic.compare import (
 )
 from open_mechanic.connection import OBDConnection
 from open_mechanic.dtc import DTCReader
+from open_mechanic.dtc_texts import german_text, load_dtc_texts, remember_dtc_texts
 from open_mechanic.fullscan import (
     DEFAULT_PHASES,
     PHASES,
@@ -229,6 +230,11 @@ def run_scan(args: argparse.Namespace, console: Console, profile: VehicleProfile
             console.print(
                 f"[red]Fehlercodes:[/red] {', '.join(f'{d.code} ({d.status})' for d in dtcs)}"
             )
+            texts = load_dtc_texts()
+            for dtc in dtcs:
+                meaning = german_text(dtc.code, None, texts)
+                if meaning:
+                    console.print(f"  [dim]{dtc.code}: {meaning}[/dim]")
 
         report = ScanReport(
             created_at=datetime.now().isoformat(timespec="seconds"),
@@ -341,6 +347,8 @@ def diagnose_report(
 
     report.diagnosis = asdict(diagnosis)
     save_scan(report)
+    if diagnosis.dtc_explanations:
+        remember_dtc_texts(diagnosis.dtc_explanations)
     show_diagnosis(console, diagnosis, report)
     return 0
 
@@ -373,6 +381,14 @@ def show_diagnosis(console: Console, diagnosis: ScanDiagnosis, report: ScanRepor
                 f"[{ASSESSMENT_STYLE.get(assessment, 'white')}]{assessment}[/]",
             )
         console.print(table)
+
+    if diagnosis.dtc_explanations:
+        console.print("[bold]Fehlercodes erklärt[/bold]")
+        for explanation in diagnosis.dtc_explanations:
+            console.print(
+                f"  [red]{explanation.get('code', '')}[/red]: {explanation.get('meaning', '')}"
+            )
+        console.print()
 
     if diagnosis.phase_comparison:
         console.print(f"[bold]Phasen-Vergleich[/bold]\n  {diagnosis.phase_comparison}\n")
