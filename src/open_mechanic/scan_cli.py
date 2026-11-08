@@ -137,6 +137,11 @@ def add_scan_parsers(subparsers: Any, add_connection_args: Any) -> None:
 
     subparsers.add_parser("service", help="Wartungs-Erinnerungen anzeigen")
 
+    battery = subparsers.add_parser(
+        "battery", help="Batterie-Test: Ruhe-, Anlass- und Ladespannung"
+    )
+    add_connection_args(battery)
+
     backup = subparsers.add_parser("backup", help="Alle eigenen Daten als ZIP sichern (ohne .env)")
     backup.add_argument("--out", type=Path, default=None, help="Ziel-ZIP")
     restore = subparsers.add_parser("restore", help="Backup-ZIP wiederherstellen")
@@ -903,4 +908,45 @@ def run_service(console: Console) -> int:
     console.print(
         '[dim]Erledigt? Eintragen mit: open-mechanic logbook "Ölwechsel" --km 190000[/dim]'
     )
+    return 0
+
+
+def run_battery(args: argparse.Namespace, console: Console) -> int:
+    from open_mechanic.battery import STEP_INSTRUCTIONS, STEP_TITLES, STEPS, run_step, save_result
+
+    connection = OBDConnection(
+        port=getattr(args, "port", None),
+        protocol=getattr(args, "protocol", None),
+        baudrate=getattr(args, "baudrate", 115200),
+        timeout=getattr(args, "timeout", 10.0),
+        max_retries=1,
+    )
+    if not connection.connect():
+        console.print("[yellow]Keine Verbindung zum OBD-Adapter.[/yellow]")
+        return 1
+    styles = {"good": "green", "ok": "green", "warn": "yellow", "bad": "red", "fail": "red"}
+    results: dict[str, dict[str, Any]] = {}
+    try:
+        raw = connection.get_connection()
+        for step in STEPS:
+            console.print(
+                Panel(
+                    STEP_INSTRUCTIONS[step],
+                    title=f"[bold]{STEP_TITLES[step]}[/bold]",
+                    border_style="blue",
+                )
+            )
+            answer = Prompt.ask("Enter = messen, s = überspringen", default="").strip().lower()
+            if answer == "s":
+                continue
+            with console.status("Messe..."):
+                results[step] = run_step(raw, step)
+            result = results[step]
+            value = f"{result['value']:.2f} V " if result.get("value") is not None else ""
+            console.print(f"[{styles[result['state']]}]{value}{result['text']}[/]")
+    finally:
+        connection.disconnect()
+    if results:
+        save_result(results)
+        console.print("[dim]Ergebnis gespeichert - fließt in künftige Diagnosen ein.[/dim]")
     return 0

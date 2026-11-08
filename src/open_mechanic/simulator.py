@@ -73,6 +73,8 @@ class SimulatedOBD:
             raise ValueError(f"Unknown simulator scenario {scenario!r}")
         self.scenario = scenario
         self.phase = "idle"
+        self.battery_mode = "charge"
+        self._battery_reads = 0
         self._rng = random.Random(seed)
         self._closed = False
         self._handlers = self._build_handlers()
@@ -93,6 +95,22 @@ class SimulatedOBD:
 
     def simulate_phase(self, phase: str) -> None:
         self.phase = phase
+
+    def simulate_battery(self, mode: str) -> None:
+        self.battery_mode = mode
+        self._battery_reads = 0
+
+    def _adapter_voltage(self) -> Any:
+        self._battery_reads += 1
+        if self.battery_mode == "rest":
+            return self._noise(12.48, 0.02) * Unit.volt
+        if self.battery_mode == "crank":
+            if self._battery_reads <= 3:
+                return 12.4 * Unit.volt
+            if self._battery_reads <= 6:
+                return (9.4 if self.scenario == "dpf" else 10.3) * Unit.volt
+            return self._noise(14.0, 0.05) * Unit.volt
+        return self._noise(14.1, 0.05) * Unit.volt
 
     def query(self, cmd: Any, force: bool = False) -> SimResponse:
         name = getattr(cmd, "name", "")
@@ -149,6 +167,7 @@ class SimulatedOBD:
             "SHORT_FUEL_TRIM_1": lambda: self._noise(9 if lean else 0.5, 2) * Unit.percent,
             "LONG_FUEL_TRIM_1": lambda: self._noise(14 if lean else 1.5, 1) * Unit.percent,
             "CONTROL_MODULE_VOLTAGE": lambda: self._noise(14.1, 0.1) * Unit.volt,
+            "ELM_VOLTAGE": self._adapter_voltage,
             "INTAKE_PRESSURE": lambda: (
                 self._noise(105 if self.phase == "idle" else 160, 5) * Unit.kilopascal
             ),

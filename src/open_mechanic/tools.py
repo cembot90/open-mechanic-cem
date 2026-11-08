@@ -31,6 +31,7 @@ from open_mechanic.reader import SENSOR_COMMANDS, SensorPoller, SensorValue
 from open_mechanic.scan_cli import (
     add_scan_parsers,
     run_backup,
+    run_battery,
     run_ble_scan,
     run_check,
     run_compare,
@@ -222,6 +223,8 @@ def main(argv: list[str] | None = None) -> int:
         return run_report(args, console)
     if args.command == "ble-scan":
         return run_ble_scan(args, console)
+    if args.command == "battery":
+        return run_battery(args, console)
     if args.command == "service":
         return run_service(console)
     if args.command == "backup":

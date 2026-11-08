@@ -98,6 +98,7 @@ class ControlSession:
         self.last_scan_file: str | None = None
         self.stop_requested = False
         self.skipped: list[str] = []
+        self.battery: dict[str, dict[str, Any]] = {}
         self.job: dict[str, Any] = {"kind": None, "running": False}
 
     # --- helpers ------------------------------------------------------------------------
@@ -291,6 +292,29 @@ class ControlSession:
         self.scan = None
         return path.name
 
+    # --- battery test -------------------------------------------------------------------
+    def battery_step(self, step: str) -> None:
+        from open_mechanic.battery import STEP_SECONDS, STEPS, run_step
+
+        if step not in STEPS:
+            raise HTTPException(status_code=422, detail=f"Unbekannter Schritt {step}")
+        raw = self._raw()
+
+        def work() -> None:
+            with self.lock:
+                self.battery[step] = run_step(raw, step)
+
+        self._start("battery", work, step=step, target=STEP_SECONDS[step])
+
+    def battery_save(self) -> dict[str, Any]:
+        from open_mechanic.battery import save_result
+
+        if not self.battery:
+            raise HTTPException(status_code=409, detail="Noch kein Messschritt durchgeführt")
+        entry = save_result(self.battery)
+        self.battery = {}
+        return entry
+
     # --- diagnosis ----------------------------------------------------------------------
     def diagnose(self, file: str | None) -> None:
         from open_mechanic.ai.scan_diagnose import ScanDiagnosticEngine
@@ -435,6 +459,28 @@ def build_router(session: ControlSession) -> APIRouter:
         )
         save_vehicle_profile(profile)
         return asdict(profile)
+
+    @router.get("/battery")
+    def battery() -> dict[str, Any]:
+        from open_mechanic.battery import STEP_INSTRUCTIONS, STEP_TITLES, STEPS, load_history
+
+        return {
+            "current": session.battery,
+            "history": load_history()[-10:],
+            "steps": [
+                {"key": s, "title": STEP_TITLES[s], "instructions": STEP_INSTRUCTIONS[s]}
+                for s in STEPS
+            ],
+        }
+
+    @router.post("/battery/save")
+    def battery_save() -> dict[str, Any]:
+        return session.battery_save()
+
+    @router.post("/battery/{step}")
+    def battery_step(step: str) -> dict[str, Any]:
+        session.battery_step(step)
+        return session.status()
 
     @router.get("/maintenance")
     def maintenance() -> dict[str, Any]:

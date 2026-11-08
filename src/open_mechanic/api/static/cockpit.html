@@ -139,6 +139,10 @@ th { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spa
 .maint .state { font-size: 12px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; }
 .maint.ok .state { color: var(--ok); } .maint.soon .state { color: var(--warn); } .maint.overdue .state { color: var(--crit); } .maint.unknown .state { color: var(--muted); }
 #int-table input { padding: 6px 8px; }
+.bstep { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.bstep:last-child { border-bottom: 0; }
+.bstep .bval { font-size: 22px; font-weight: 900; font-variant-numeric: tabular-nums; }
+.bstep .good, .bstep .ok { color: var(--ok); } .bstep .warn { color: var(--warn); } .bstep .bad, .bstep .fail { color: var(--crit); }
 .code { font-weight: 800; color: var(--red2); font-variant-numeric: tabular-nums; }
 .toast { position: fixed; right: 16px; bottom: 16px; max-width: 360px; padding: 12px 16px; border-radius: 12px; background: var(--card);
   border: 1px solid var(--line); border-left: 4px solid var(--red); box-shadow: 0 10px 30px rgba(0,0,0,.35); display: none; z-index: 20; }
@@ -205,6 +209,13 @@ footer { color: var(--muted); font-size: 12px; padding: 20px 0 40px; border-top:
         <button class="btn btn-ghost" id="btn-codes">Fehlercodes lesen</button>
         <div id="codes" class="msg"></div>
         <p class="small muted">Nur lesend – open-mechanic löscht keine Fehler.</p>
+      </div>
+      <div class="card" id="battery-card">
+        <h3>Batterie-Test</h3>
+        <p class="small muted">Misst direkt an der OBD-Buchse. Drei Schritte – einzeln ausführbar.</p>
+        <div id="battery-steps"></div>
+        <div class="row" style="margin-top:10px"><div style="flex:0 0 auto"><button class="btn btn-ghost btn-small" id="battery-save">Ergebnis speichern</button></div></div>
+        <div class="msg small muted" id="battery-history"></div>
       </div>
     </div>
   </section>
@@ -405,6 +416,7 @@ function renderStatus(s) {
   $("#btn-disconnect").disabled = s.state !== "connected" || (s.job && s.job.running);
   $("#btn-codes").disabled = s.state !== "connected" || (s.job && s.job.running);
   if (VIEW === "scan") renderScan();
+  if (VIEW === "cockpit") loadBattery();
 }
 async function refresh() {
   try { renderStatus(await api("/api/control/status")); } catch (e) { $("#conn-text").textContent = "Server nicht erreichbar"; }
@@ -575,6 +587,36 @@ async function loadReports() {
     box.append(el("div", { class: "card scroll" }, el("table", {}, el("tr", {}, ["Datum", "Fahrzeug", "Phasen", "Fehler", "Diagnose", ""].map((h) => el("th", { text: h }))), rows)));
   } catch (e) { box.textContent = e.message; }
 }
+
+/* ---------- battery ---------- */
+let BATTERY_KEY = "";
+async function loadBattery(force = false) {
+  const key = JSON.stringify([STATUS && STATUS.state, STATUS && STATUS.job]);
+  if (!force && key === BATTERY_KEY) return;
+  BATTERY_KEY = key;
+  try {
+    const b = await api("/api/control/battery");
+    const box = $("#battery-steps"); box.textContent = "";
+    const job = (STATUS && STATUS.job) || {};
+    const connected = STATUS && STATUS.state === "connected";
+    for (const st of b.steps) {
+      const r = b.current[st.key];
+      const running = job.running && job.kind === "battery" && job.step === st.key;
+      box.append(el("div", { class: "bstep" },
+        el("div", {}, el("strong", { text: st.title }), el("div", { class: "small muted", text: st.instructions }),
+          r ? el("div", { class: "small " + r.state, text: r.text }) : null),
+        el("div", { style: "text-align:right" },
+          r && r.value !== undefined ? el("div", { class: "bval " + r.state, text: fmt(r.value, 2) + " V" }) : null,
+          el("button", { class: "btn btn-red btn-small", disabled: !connected || job.running, onclick: async () => {
+            try { renderStatus(await api(`/api/control/battery/${st.key}`, {})); loadBattery(true); } catch (e) { toast(e.message); } },
+            text: running ? "Messe…" : r ? "Neu messen" : "Messen" }))));
+    }
+    $("#battery-save").disabled = !Object.keys(b.current).length;
+    const last = b.history[b.history.length - 1];
+    $("#battery-history").textContent = last ? `Letzter gespeicherter Test: ${last.created_at.replace("T", " ")}` : "";
+  } catch (e) { $("#battery-steps").textContent = e.message; }
+}
+$("#battery-save").onclick = async () => { try { await api("/api/control/battery/save", {}); toast("Batterie-Test gespeichert."); loadBattery(true); } catch (e) { toast(e.message); } };
 
 /* ---------- maintenance ---------- */
 const MSTATE = { ok: "OK", soon: "Bald fällig", overdue: "Überfällig", unknown: "Nicht im Logbuch" };
