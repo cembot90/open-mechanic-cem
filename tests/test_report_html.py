@@ -77,7 +77,8 @@ def test_render_report_minimal() -> None:
     assert "Keine Fehlercodes" in html
     assert "Mögliche Ursachen" not in html
     html = render_report(_report(diagnosis=None, phases=[]))
-    assert "KI-Diagnose" not in html
+    assert "<h2>KI-Diagnose</h2>" not in html
+    assert "Noch keine KI-Diagnose" in html and "open-mechanic diagnose" in html
 
 
 def test_run_report(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -103,3 +104,58 @@ def test_tools_main_dispatches_report(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(tools, "ensure_local_dirs", lambda: None)
     monkeypatch.setattr(tools, "run_report", lambda args, console: 8)
     assert tools.main(["report"]) == 8
+
+
+def test_hero_section_tiles_and_tones() -> None:
+    near = {
+        "monitor": "M",
+        "test": "T",
+        "value": 9.5,
+        "min": 0.0,
+        "max": 10.0,
+        "passed": True,
+        "margin_percent": 5.0,
+    }
+    failed = near | {"value": 11.0, "passed": False, "margin_percent": -10.0}
+
+    html = render_report(_report(monitor_tests=[near]))
+    assert '<header class="hero sev-critical">' in html
+    assert "Diagnosebericht · Scan vom 2026-11-08 10:00:00" in html
+    assert '<span class="chip">187.000 km</span>' in html and "VIN WVWZZZ1KZSIMULATE" in html
+    assert 'class="hero-summary">DPF verstopft' in html
+    assert (
+        '<div class="tile crit"><div class="tile-value">1</div><div class="tile-label">Fehlercodes'
+        in html
+    )
+    assert (
+        '<div class="tile warn"><div class="tile-value">1</div><div class="tile-label">Mode 06'
+        in html
+    )
+    assert "150–1.800 EUR" in html
+    assert 'class="hero-notes"' in html and "@media print" in html
+
+    html = render_report(_report(monitor_tests=[failed], dtcs=[], notes=None))
+    assert (
+        '<div class="tile crit"><div class="tile-value">1</div><div class="tile-label">Mode 06'
+        in html
+    )
+    assert (
+        '<div class="tile ok"><div class="tile-value">0</div><div class="tile-label">Fehlercodes'
+        in html
+    )
+    assert 'class="hero-notes"' not in html
+
+    html = render_report(_report(diagnosis=None, monitor_tests=[]))
+    assert '<header class="hero sev-none">' in html
+    assert '<div class="tile-value">–</div><div class="tile-label">Mode 06' in html
+    html = render_report(_report(diagnosis=DIAGNOSIS | {"estimated_cost": {}}))
+    assert '<div class="tile-value">–</div><div class="tile-label">Kosten' in html
+
+
+def test_money_format() -> None:
+    from open_mechanic.report_html import _money
+
+    assert _money(1800) == "1.800"
+    assert _money(149.6) == "150"
+    assert _money("ca. 100 <€>") == "ca. 100 &lt;€&gt;"
+    assert _money(None) == ""

@@ -8,6 +8,7 @@ from typing import Any
 from open_mechanic.dtc_texts import german_text, load_dtc_texts
 from open_mechanic.fullscan import PHASES, ScanReport
 from open_mechanic.logbook import load_logbook
+from open_mechanic.monitor_tests import is_near_limit
 from open_mechanic.sensors import label_for
 
 SEVERITY_LABEL: dict[str, str] = {
@@ -56,6 +57,44 @@ th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line
 td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 ul, ol { padding-left: 22px; }
 footer { margin-top: 40px; font-size: 13px; }
+.hero { --accent: var(--muted); position: relative; overflow: hidden; border-radius: 20px;
+  padding: 32px 28px 24px; margin: 0 0 8px; border: 1px solid var(--line);
+  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 16%, var(--card)) 0%,
+    var(--card) 55%); }
+.hero.sev-info { --accent: var(--ok); } .hero.sev-warning { --accent: var(--warn); }
+.hero.sev-critical, .hero.sev-do_not_drive { --accent: var(--crit); }
+.hero::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 6px;
+  background: var(--accent); }
+.eyebrow { margin: 0 0 6px; font-size: 13px; letter-spacing: .04em; text-transform: uppercase;
+  color: var(--muted); }
+.hero h1 { font-size: clamp(28px, 5vw, 42px); line-height: 1.1; margin: 0 0 12px;
+  letter-spacing: -.01em; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 18px; }
+.chip { font-size: 13px; padding: 3px 10px; border-radius: 999px; background: var(--bg);
+  border: 1px solid var(--line); color: var(--muted); }
+.hero-status { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.hero-status .badge { font-size: 16px; padding: 4px 14px; }
+.hero-urgency { color: var(--muted); }
+.hero-summary { font-size: 18px; line-height: 1.45; margin: 12px 0 0; max-width: 60ch; }
+.hero-notes { margin: 10px 0 0; color: var(--muted); }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px;
+  margin-top: 22px; }
+.tile { background: var(--bg); border: 1px solid var(--line); border-radius: 14px;
+  padding: 12px 14px; }
+.tile-value { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.tile-label { font-size: 13px; color: var(--muted); }
+.tile.ok .tile-value { color: var(--ok); } .tile.warn .tile-value { color: var(--warn); }
+.tile.crit .tile-value { color: var(--crit); }
+code { font: 13px ui-monospace, SFMono-Regular, Menlo, monospace; }
+@media (max-width: 520px) { .hero { padding: 24px 18px 18px; } }
+@media print {
+  body { padding: 0; background: #fff; color: #000; }
+  .hero { background: none; border: 1px solid #999; break-inside: avoid; }
+  .scroll { overflow: visible; }
+  table { font-size: 12px; }
+  h2 { break-after: avoid; }
+}
+
 """
 
 
@@ -74,23 +113,21 @@ def _phase_title(key: Any) -> str:
     return phase.title if phase is not None else str(key)
 
 
+def _money(value: Any) -> str:
+    if isinstance(value, int | float):
+        return f"{value:,.0f}".replace(",", ".")
+    return _e(value)
+
+
 def _list(items: list[str], ordered: bool = True) -> str:
     tag = "ol" if ordered else "ul"
     return f"<{tag}>" + "".join(f"<li>{_e(item)}</li>" for item in items) + f"</{tag}>"
 
 
 def _diagnosis_html(diagnosis: dict[str, Any]) -> str:
-    severity = str(diagnosis.get("severity", ""))
     cost = diagnosis.get("estimated_cost") or {}
     parts = [
         "<h2>KI-Diagnose</h2>",
-        '<div class="card">',
-        f'<p><span class="badge {_e(severity)}">{_e(SEVERITY_LABEL.get(severity, severity))}</span> '
-        f"&nbsp;Dringlichkeit: <strong>"
-        f"{_e(URGENCY_LABEL.get(str(diagnosis.get('urgency')), diagnosis.get('urgency')))}"
-        "</strong></p>",
-        f"<p>{_e(diagnosis.get('summary'))}</p>",
-        "</div>",
     ]
     readings = diagnosis.get("notable_readings") or []
     if readings:
@@ -117,7 +154,7 @@ def _diagnosis_html(diagnosis: dict[str, Any]) -> str:
         if items:
             parts.append(f"<h3>{heading}</h3>{_list([str(i) for i in items])}")
     parts.append(
-        f"<p><strong>Kosten (Schätzung):</strong> {_e(cost.get('low'))} – {_e(cost.get('high'))} "
+        f"<p><strong>Kosten (Schätzung):</strong> {_money(cost.get('low'))} – {_money(cost.get('high'))} "
         f"{_e(cost.get('currency'))} &nbsp;·&nbsp; <strong>Selbst machbar:</strong> "
         f"{'ja' if diagnosis.get('diy_feasible') else 'nein'} ({_e(DIFFICULTY_LABEL.get(str(diagnosis.get('diy_difficulty')), diagnosis.get('diy_difficulty')))})</p>"
     )
@@ -127,6 +164,67 @@ def _diagnosis_html(diagnosis: dict[str, Any]) -> str:
     return "\n".join(parts)
 
 
+def _hero_html(report: ScanReport, title: str, chips: list[str]) -> str:
+    diagnosis = report.diagnosis or {}
+    severity = str(diagnosis.get("severity", "none")) if diagnosis else "none"
+    failed = sum(1 for t in report.monitor_tests if not t.get("passed"))
+    near = sum(1 for t in report.monitor_tests if is_near_limit(t))
+    channels = max((len(phase.channels) for phase in report.phases), default=0)
+
+    if diagnosis:
+        cost = diagnosis.get("estimated_cost") or {}
+        status = (
+            f'<div class="hero-status"><span class="badge {_e(severity)}">'
+            f"{_e(SEVERITY_LABEL.get(severity, severity))}</span>"
+            f'<span class="hero-urgency">Dringlichkeit: '
+            f"{_e(URGENCY_LABEL.get(str(diagnosis.get('urgency')), diagnosis.get('urgency')))}</span></div>"
+            f'<p class="hero-summary">{_e(diagnosis.get("summary"))}</p>'
+        )
+        cost_tile = (
+            f"{_money(cost.get('low'))}–{_money(cost.get('high'))} {_e(cost.get('currency'))}"
+            if cost
+            else "–"
+        )
+    else:
+        status = (
+            '<p class="hero-summary muted">Noch keine KI-Diagnose für diesen Scan – '
+            "im Terminal: <code>open-mechanic diagnose</code></p>"
+        )
+        cost_tile = "–"
+
+    tiles = [
+        ("Fehlercodes", str(len(report.dtcs)), "crit" if report.dtcs else "ok"),
+        ("Messkanäle", str(channels), ""),
+        ("Phasen", str(len(report.phases)), ""),
+        (
+            "Mode 06 auffällig",
+            str(failed + near) if report.monitor_tests else "–",
+            "crit" if failed else ("warn" if near else ""),
+        ),
+        ("Kosten (Schätzung)", cost_tile, ""),
+    ]
+    tile_html = "".join(
+        f'<div class="tile {tone}"><div class="tile-value">{value}</div>'
+        f'<div class="tile-label">{_e(label)}</div></div>'
+        for label, value, tone in tiles
+    )
+    notes = (
+        f'<p class="hero-notes"><strong>Symptome:</strong> {_e(report.notes)}</p>'
+        if report.notes
+        else ""
+    )
+    chip_html = "".join(f'<span class="chip">{chip}</span>' for chip in chips)
+    return (
+        f'<header class="hero sev-{_e(severity)}">'
+        f'<p class="eyebrow">Diagnosebericht · Scan vom {_e(report.created_at.replace("T", " "))}</p>'
+        f"<h1>{_e(title)}</h1>"
+        f'<div class="chips">{chip_html}</div>'
+        f"{status}{notes}"
+        f'<div class="tiles">{tile_html}</div>'
+        "</header>"
+    )
+
+
 def render_report(report: ScanReport) -> str:
     vehicle = report.vehicle or {}
     title = (
@@ -134,18 +232,12 @@ def render_report(report: ScanReport) -> str:
     )
     mileage = vehicle.get("mileage")
     meta = [
-        f"Scan vom {_e(report.created_at.replace('T', ' '))}",
         f"{mileage:,} km".replace(",", ".") if isinstance(mileage, int) else None,
         f"VIN {_e(report.vin)}" if report.vin else None,
         f"{report.sensor_count} Sensoren",
         _e(report.protocol),
     ]
-    body: list[str] = [
-        f"<h1>{_e(title)}</h1>",
-        f'<p class="muted">{" · ".join(m for m in meta if m)}</p>',
-    ]
-    if report.notes:
-        body.append(f'<div class="card"><strong>Symptome:</strong> {_e(report.notes)}</div>')
+    body: list[str] = [_hero_html(report, title, [m for m in meta if m])]
     if report.diagnosis:
         body.append(_diagnosis_html(report.diagnosis))
 
