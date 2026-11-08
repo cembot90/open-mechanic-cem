@@ -256,3 +256,106 @@ def test_scan_diagnosis_from_dict_ignores_unknown_keys() -> None:
 def test_fmt_helper() -> None:
     assert scan_diagnose._fmt(2.50) == "2.5"
     assert scan_diagnose._fmt(7) == "7"
+
+
+def test_real_sdk_request_shape_via_mock_transport() -> None:
+    """Drive the real anthropic SDK; only the HTTP transport is replaced."""
+    import json as _json
+
+    import httpx2 as httpx  # the anthropic SDK 2.x is built on httpx2
+
+    from open_mechanic.ai import scan_diagnose as sd
+    from open_mechanic.fullscan import PhaseResult, ScanReport
+    from open_mechanic.settings import Settings
+
+    captured: dict[str, object] = {}
+    answer = {
+        "severity": "warning",
+        "summary": "DPF stark beladen",
+        "notable_readings": [
+            {
+                "sensor": "DPF_BANK1_DELTA",
+                "phase": "revved",
+                "observation": "21 kPa",
+                "assessment": "auffaellig",
+            }
+        ],
+        "phase_comparison": "Druck steigt mit Drehzahl",
+        "likely_causes": ["Kurzstrecke", "Regeneration abgebrochen"],
+        "repair_steps": ["Autobahnfahrt", "Werkstatt-Regeneration"],
+        "estimated_cost": {"low": 0, "high": 400, "currency": "EUR"},
+        "diy_feasible": True,
+        "diy_difficulty": "easy",
+        "urgency": "soon",
+        "recommended_follow_up": ["Rußmasse auslesen"],
+        "data_quality_notes": [],
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["url"] = str(request.url)
+        captured["headers"] = dict(request.headers)
+        captured["body"] = _json.loads(request.content)
+        return httpx.Response(
+            200,
+            json={
+                "id": "msg_test",
+                "type": "message",
+                "role": "assistant",
+                "model": "claude-opus-5-5",
+                "content": [{"type": "text", "text": _json.dumps(answer)}],
+                "stop_reason": "end_turn",
+                "stop_sequence": None,
+                "usage": {"input_tokens": 10, "output_tokens": 10},
+            },
+        )
+
+    client = sd.anthropic.Anthropic(
+        api_key="test-key", http_client=httpx.Client(transport=httpx.MockTransport(handler))
+    )
+    report = ScanReport(
+        created_at="2026-11-08T10:00:00",
+        vehicle={"year": 2016, "make": "VW", "model": "Passat", "mileage": 187000},
+        port="sim://dpf",
+        protocol="sim",
+        phases=[
+            PhaseResult(
+                "revved",
+                "Erhöhte Drehzahl im Stand",
+                "2026-11-08T10:00:00",
+                45.0,
+                10,
+                {
+                    "DPF_BANK1_DELTA": {
+                        "unit": "kPa",
+                        "min": 20.0,
+                        "avg": 20.5,
+                        "max": 21.0,
+                        "count": 10,
+                    }
+                },
+                [],
+                [],
+            )
+        ],
+    )
+    engine = sd.ScanDiagnosticEngine(settings=Settings(), client=client)
+
+    diagnosis = engine.diagnose(report, trend="Trend: DPF +40 %")
+
+    assert diagnosis.summary == "DPF stark beladen"
+    assert diagnosis.model == "claude-opus-5-5"
+    body = captured["body"]
+    assert isinstance(body, dict)
+    assert str(captured["url"]).endswith("/v1/messages")
+    headers = captured["headers"]
+    assert isinstance(headers, dict)
+    assert sd.FALLBACK_BETA in headers["anthropic-beta"]
+    assert body["model"] == "claude-opus-5-5"
+    assert body["fallbacks"] == "default"
+    assert body["max_tokens"] == 16000
+    assert body["output_config"]["effort"] == "high"
+    assert body["output_config"]["format"]["type"] == "json_schema"
+    assert body["output_config"]["format"]["schema"] == sd.DIAGNOSIS_SCHEMA
+    assert "thinking" not in body and "temperature" not in body
+    user_text = body["messages"][0]["content"]
+    assert "DPF_BANK1_DELTA" in user_text and "Trend: DPF +40 %" in user_text
