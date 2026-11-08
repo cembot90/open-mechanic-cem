@@ -75,6 +75,14 @@ class _StopPhase(KeyboardInterrupt):
     """Raised from the sweep callback to end a phase early (run_phase keeps the data)."""
 
 
+def _maintenance_due() -> int:
+    from open_mechanic.maintenance import maintenance_overview
+
+    return sum(
+        1 for item in maintenance_overview()["items"] if item["state"] in {"overdue", "soon"}
+    )
+
+
 class ControlSession:
     def __init__(
         self, runner: Runner | None = None, engine_factory: Callable[[], Any] | None = None
@@ -168,6 +176,7 @@ class ControlSession:
             "api_key": bool(os.getenv("ANTHROPIC_API_KEY")),
             "model": load_settings().model,
             "send_full_vin": load_settings().send_full_vin,
+            "maintenance_due": _maintenance_due(),
             "phases": [
                 {
                     "key": p.key,
@@ -333,6 +342,17 @@ class ProfileRequest(BaseModel):
     mileage: int | None = Field(default=None, ge=0, le=3_000_000)
 
 
+class IntervalModel(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+    keywords: list[str] = Field(default_factory=list, max_length=20)
+    km: int | None = Field(default=None, ge=1, le=1_000_000)
+    months: int | None = Field(default=None, ge=1, le=240)
+
+
+class MaintenanceRequest(BaseModel):
+    intervals: list[IntervalModel] = Field(max_length=50)
+
+
 class LogbookRequest(BaseModel):
     text: str = Field(min_length=1, max_length=300)
     km: int | None = Field(default=None, ge=0)
@@ -415,6 +435,30 @@ def build_router(session: ControlSession) -> APIRouter:
         )
         save_vehicle_profile(profile)
         return asdict(profile)
+
+    @router.get("/maintenance")
+    def maintenance() -> dict[str, Any]:
+        from open_mechanic.maintenance import load_intervals, maintenance_overview
+
+        return maintenance_overview() | {"intervals": [asdict(i) for i in load_intervals()]}
+
+    @router.post("/maintenance")
+    def set_maintenance(request: MaintenanceRequest) -> dict[str, Any]:
+        from open_mechanic.maintenance import Interval, save_intervals
+
+        save_intervals(
+            [
+                Interval(
+                    i.name.strip(),
+                    [k.strip().lower() for k in i.keywords if k.strip()]
+                    or [i.name.strip().lower()],
+                    i.km,
+                    i.months,
+                )
+                for i in request.intervals
+            ]
+        )
+        return maintenance()
 
     @router.get("/backup")
     def backup() -> Response:

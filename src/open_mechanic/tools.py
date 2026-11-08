@@ -43,6 +43,7 @@ from open_mechanic.scan_cli import (
     run_restore,
     run_scan,
     run_serve,
+    run_service,
 )
 
 VERSION = "0.1.0"
@@ -221,6 +222,8 @@ def main(argv: list[str] | None = None) -> int:
         return run_report(args, console)
     if args.command == "ble-scan":
         return run_ble_scan(args, console)
+    if args.command == "service":
+        return run_service(console)
     if args.command == "backup":
         return run_backup(args, console)
     if args.command == "restore":

@@ -133,6 +133,12 @@ th { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spa
 .scroll { overflow-x: auto; }
 .badge { display: inline-block; padding: 2px 10px; border-radius: 999px; font-weight: 700; font-size: 12px; border: 1px solid currentColor; }
 .sev-info { color: var(--ok); } .sev-warning { color: var(--warn); } .sev-critical, .sev-do_not_drive { color: var(--crit); }
+.g-maint { grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); }
+.maint { border-left: 4px solid var(--line); }
+.maint.ok { border-left-color: var(--ok); } .maint.soon { border-left-color: var(--warn); } .maint.overdue { border-left-color: var(--crit); }
+.maint .state { font-size: 12px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; }
+.maint.ok .state { color: var(--ok); } .maint.soon .state { color: var(--warn); } .maint.overdue .state { color: var(--crit); } .maint.unknown .state { color: var(--muted); }
+#int-table input { padding: 6px 8px; }
 .code { font-weight: 800; color: var(--red2); font-variant-numeric: tabular-nums; }
 .toast { position: fixed; right: 16px; bottom: 16px; max-width: 360px; padding: 12px 16px; border-radius: 12px; background: var(--card);
   border: 1px solid var(--line); border-left: 4px solid var(--red); box-shadow: 0 10px 30px rgba(0,0,0,.35); display: none; z-index: 20; }
@@ -169,6 +175,7 @@ footer { color: var(--muted); font-size: 12px; padding: 20px 0 40px; border-top:
       <span class="pill"><span class="dot" id="conn-dot"></span><span id="conn-text">Nicht verbunden</span></span>
       <span class="pill" id="sensor-pill" hidden></span>
       <span class="pill" id="api-pill"></span>
+      <span class="pill" id="maint-pill" hidden style="cursor:pointer"></span>
     </div>
     <div class="hero-row">
       <button class="btn btn-red" id="hero-connect">Verbinden</button>
@@ -218,6 +225,18 @@ footer { color: var(--muted); font-size: 12px; padding: 20px 0 40px; border-top:
 
   <!-- ===================== LOGBOOK ===================== -->
   <section class="view" id="view-logbook">
+    <h2>Wartung <span class="tag" id="km-now"></span></h2>
+    <div class="grid g-maint" id="maint"></div>
+    <details class="card" style="margin-top:14px">
+      <summary style="cursor:pointer;font-weight:700">Intervalle anpassen</summary>
+      <p class="muted small">Typische Standardwerte – bitte an den Wartungsplan deines Herstellers anpassen. „Stichwörter“ verbinden ein Intervall mit Logbuch-Einträgen (z. B. „ölwechsel“).</p>
+      <div class="scroll"><table id="int-table"><tr><th>Arbeit</th><th>alle km</th><th>alle Monate</th><th>Stichwörter (Komma)</th><th></th></tr></table></div>
+      <div class="row" style="margin-top:10px">
+        <div style="flex:0 0 auto"><button class="btn btn-ghost btn-small" id="int-add" type="button">+ Intervall</button></div>
+        <div style="flex:0 0 auto"><button class="btn btn-red btn-small" id="int-save" type="button">Intervalle speichern</button></div>
+      </div>
+      <div class="msg" id="int-msg"></div>
+    </details>
     <h2>Wartungs-Logbuch</h2>
     <div class="card">
       <form id="log-form" class="row">
@@ -374,6 +393,9 @@ function renderStatus(s) {
   $("#conn-dot").className = "dot " + (s.state === "connected" ? (busy ? "busy" : "on") : s.state === "error" ? "err" : busy ? "busy" : "");
   $("#conn-text").textContent = s.state === "connected" ? `Verbunden · ${s.protocol || ""}` : s.state === "connecting" ? "Verbinde…" : s.state === "error" ? "Verbindung fehlgeschlagen" : "Nicht verbunden";
   const sp = $("#sensor-pill"); sp.hidden = s.state !== "connected"; sp.textContent = `${s.sensor_count} Sensoren · ${s.port || ""}`;
+  const mp = $("#maint-pill"); mp.hidden = !s.maintenance_due;
+  mp.textContent = `🔧 ${s.maintenance_due} Wartung${s.maintenance_due === 1 ? "" : "en"} fällig`;
+  mp.onclick = () => show("logbook");
   $("#api-pill").textContent = s.api_key ? `Claude bereit · ${s.model}` : "Claude: API-Schlüssel fehlt";
   $("#conn-msg").textContent = s.message || "";
   $("#conn-msg").className = "msg " + (s.state === "error" ? "err" : "muted");
@@ -554,8 +576,47 @@ async function loadReports() {
   } catch (e) { box.textContent = e.message; }
 }
 
+/* ---------- maintenance ---------- */
+const MSTATE = { ok: "OK", soon: "Bald fällig", overdue: "Überfällig", unknown: "Nicht im Logbuch" };
+function intRow(i = { name: "", km: null, months: null, keywords: [] }) {
+  const inp = (v, attrs) => el("input", { value: v ?? "", ...attrs });
+  return el("tr", { class: "int-row" },
+    el("td", {}, inp(i.name, { class: "i-name", maxlength: 60 })),
+    el("td", {}, inp(i.km, { class: "i-km", type: "number", min: 1 })),
+    el("td", {}, inp(i.months, { class: "i-months", type: "number", min: 1, max: 240 })),
+    el("td", {}, inp((i.keywords || []).join(", "), { class: "i-keys" })),
+    el("td", {}, el("button", { class: "btn btn-ghost btn-small", type: "button", onclick: (e) => e.target.closest("tr").remove(), text: "✕" })));
+}
+async function loadMaintenance() {
+  try {
+    const m = await api("/api/control/maintenance");
+    $("#km-now").textContent = m.current_km !== null ? `${fmt(m.current_km)} km · ${m.km_source}` : "km-Stand unbekannt";
+    const box = $("#maint"); box.textContent = "";
+    for (const it of m.items) {
+      const due = [it.km_left !== null ? `${it.km_left >= 0 ? "noch " : ""}${fmt(Math.abs(it.km_left))} km${it.km_left < 0 ? " drüber" : ""}` : null,
+        it.days_left !== null ? `${it.days_left >= 0 ? "noch " : ""}${fmt(Math.abs(it.days_left))} Tage${it.days_left < 0 ? " drüber" : ""}` : null].filter(Boolean).join(" · ");
+      box.append(el("div", { class: "card maint " + it.state },
+        el("div", { class: "state", text: MSTATE[it.state] || it.state }), el("h3", { style: "margin:4px 0", text: it.name }),
+        el("div", { class: "small muted", text: it.last_date ? `Zuletzt: ${it.last_date}${it.last_km !== null ? " · " + fmt(it.last_km) + " km" : ""}` : "Noch kein passender Logbuch-Eintrag" }),
+        due ? el("div", { class: "small", text: due }) : null));
+    }
+    const table = $("#int-table"); for (const r of table.querySelectorAll(".int-row")) r.remove();
+    for (const i of m.intervals) table.append(intRow(i));
+  } catch (e) { $("#maint").textContent = e.message; }
+}
+$("#int-add").onclick = () => $("#int-table").append(intRow());
+$("#int-save").onclick = async () => {
+  const num = (v) => (v === "" ? null : Number(v));
+  const intervals = [...document.querySelectorAll("#int-table .int-row")].map((r) => ({
+    name: r.querySelector(".i-name").value.trim(), km: num(r.querySelector(".i-km").value), months: num(r.querySelector(".i-months").value),
+    keywords: r.querySelector(".i-keys").value.split(",").map((k) => k.trim()).filter(Boolean) })).filter((i) => i.name);
+  try { await api("/api/control/maintenance", { intervals }); $("#int-msg").className = "msg ok"; $("#int-msg").textContent = "Gespeichert."; loadMaintenance(); refresh(); }
+  catch (e) { $("#int-msg").className = "msg err"; $("#int-msg").textContent = e.message; }
+};
+
 /* ---------- logbook ---------- */
 async function loadLogbook() {
+  loadMaintenance();
   const box = $("#logbook");
   try {
     const entries = (await api("/api/control/logbook")).reverse(); box.textContent = "";
@@ -569,7 +630,7 @@ $("#log-form").addEventListener("submit", async (e) => {
   const num = (id) => ($(id).value === "" ? null : Number($(id).value));
   try {
     await api("/api/control/logbook", { text: $("#log-text").value.trim(), km: num("#log-km"), date: $("#log-date").value || null, cost: num("#log-cost") });
-    $("#log-form").reset(); $("#log-msg").className = "msg ok"; $("#log-msg").textContent = "Eingetragen."; loadLogbook();
+    $("#log-form").reset(); $("#log-msg").className = "msg ok"; $("#log-msg").textContent = "Eingetragen."; loadLogbook(); refresh();
   } catch (err) { $("#log-msg").className = "msg err"; $("#log-msg").textContent = err.message; }
 });
 

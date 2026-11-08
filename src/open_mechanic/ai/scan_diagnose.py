@@ -20,6 +20,7 @@ import anthropic
 
 from open_mechanic.fullscan import ScanReport
 from open_mechanic.logbook import format_logbook_for_prompt, load_logbook
+from open_mechanic.maintenance import format_maintenance_for_prompt, maintenance_overview
 from open_mechanic.monitor_tests import format_monitor_tests_for_prompt
 from open_mechanic.sensors import LABELS_DE
 from open_mechanic.settings import Settings, load_settings, mask_vin
@@ -266,6 +267,10 @@ def format_scan_for_prompt(report: ScanReport, settings: Settings, trend: str | 
     logbook = format_logbook_for_prompt(load_logbook())
     if logbook:
         lines.append(logbook)
+        lines.append("")
+    maintenance = format_maintenance_for_prompt(maintenance_overview())
+    if maintenance:
+        lines.append(maintenance)
         lines.append("")
     if trend:
         lines.append(trend)

@@ -135,6 +135,8 @@ def add_scan_parsers(subparsers: Any, add_connection_args: Any) -> None:
     pid_test.add_argument("--header", default="7E0", help="Steuergerät-Header (Standard 7E0)")
     pid_test.add_argument("--formula", default=None, help="Formel testen, z. B. (A*256+B)/100")
 
+    subparsers.add_parser("service", help="Wartungs-Erinnerungen anzeigen")
+
     backup = subparsers.add_parser("backup", help="Alle eigenen Daten als ZIP sichern (ohne .env)")
     backup.add_argument("--out", type=Path, default=None, help="Ziel-ZIP")
     restore = subparsers.add_parser("restore", help="Backup-ZIP wiederherstellen")
@@ -862,4 +864,43 @@ def run_restore(args: argparse.Namespace, console: Console) -> int:
         console.print(f"[red]{rich_escape(str(exc))}[/red]")
         return 1
     console.print(f"[green]{count} Dateien wiederhergestellt[/green] nach local_data/")
+    return 0
+
+
+def run_service(console: Console) -> int:
+    from open_mechanic.maintenance import maintenance_overview
+
+    overview = maintenance_overview()
+    km = overview["current_km"]
+    km_text = f"{km:,} km".replace(",", ".") if km is not None else "unbekannt"
+    console.print(
+        f"[bold]Aktueller km-Stand:[/bold] {km_text} [dim]({overview['km_source'] or '-'})[/dim]"
+    )
+    styles = {
+        "overdue": "[red]überfällig[/red]",
+        "soon": "[yellow]bald fällig[/yellow]",
+        "ok": "[green]ok[/green]",
+    }
+    table = Table(title="Wartung", border_style="dim")
+    for column in ("Arbeit", "Zuletzt", "Fällig bei", "Status"):
+        table.add_column(column)
+    for item in overview["items"]:
+        last = item["last_date"] or "-"
+        if item["last_km"] is not None:
+            last += f" / {item['last_km']:,} km".replace(",", ".")
+        due = []
+        if item["due_km"] is not None:
+            due.append(f"{item['due_km']:,} km".replace(",", "."))
+        if item["due_date"]:
+            due.append(item["due_date"])
+        table.add_row(
+            item["name"],
+            last,
+            " oder ".join(due) or "-",
+            styles.get(item["state"], "[dim]nicht im Logbuch[/dim]"),
+        )
+    console.print(table)
+    console.print(
+        '[dim]Erledigt? Eintragen mit: open-mechanic logbook "Ölwechsel" --km 190000[/dim]'
+    )
     return 0
