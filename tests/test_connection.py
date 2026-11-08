@@ -184,3 +184,133 @@ def test_connection_context_manager_disconnects(monkeypatch: pytest.MonkeyPatch)
 
     assert raw_connection is not None
     assert raw_connection.closed is True
+
+
+def test_scan_ports_macos_includes_common_usb_adapter_drivers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(connection.platform, "system", lambda: "Darwin")
+    devices = {
+        "/dev/cu.usbserial-*": ["/dev/cu.usbserial-A50285BI"],
+        "/dev/tty.usbserial-*": [],
+        "/dev/cu.wchusbserial*": ["/dev/cu.wchusbserial1410"],
+        "/dev/cu.SLAB_USBtoUART*": ["/dev/cu.SLAB_USBtoUART"],
+        "/dev/cu.usbmodem*": ["/dev/cu.usbmodem101"],
+    }
+    monkeypatch.setattr(connection.glob, "glob", lambda pattern: devices[pattern])
+
+    assert scan_ports() == [
+        "/dev/cu.SLAB_USBtoUART",
+        "/dev/cu.usbmodem101",
+        "/dev/cu.usbserial-A50285BI",
+        "/dev/cu.wchusbserial1410",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("192.168.0.10:35000", "socket://192.168.0.10:35000"),
+        (" 192.168.4.1:35000 ", "socket://192.168.4.1:35000"),
+        ("socket://192.168.0.10:35000", "socket://192.168.0.10:35000"),
+        ("/dev/cu.usbserial-A", "/dev/cu.usbserial-A"),
+        ("COM3", "COM3"),
+    ],
+)
+def test_normalize_port(raw: str, expected: str) -> None:
+    assert connection.normalize_port(raw) == expected
+
+
+def test_is_network_port() -> None:
+    assert connection.is_network_port("socket://192.168.0.10:35000") is True
+    assert connection.is_network_port("RFC2217://host:2217") is True
+    assert connection.is_network_port("/dev/ttyUSB0") is False
+
+
+def test_probe_wifi_adapters_returns_reachable_addresses(monkeypatch: pytest.MonkeyPatch) -> None:
+    class FakeSocket:
+        def __enter__(self) -> FakeSocket:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+    def fake_create_connection(address: tuple[str, int], timeout: float) -> FakeSocket:
+        if address[0] == "192.168.0.10":
+            return FakeSocket()
+        raise OSError("unreachable")
+
+    monkeypatch.setattr(connection.socket, "create_connection", fake_create_connection)
+
+    assert connection.probe_wifi_adapters() == ["socket://192.168.0.10:35000"]
+    assert connection.probe_wifi_adapters([("10.0.0.1", 1)]) == []
+
+
+def test_connection_normalizes_host_port_and_reports_network(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("OBD_PORT", raising=False)
+    obd_connection = OBDConnection(port="192.168.0.10:35000")
+
+    assert obd_connection.get_port() == "socket://192.168.0.10:35000"
+    assert obd_connection.is_network() is True
+    assert OBDConnection(port="/dev/test").is_network() is False
+
+
+def test_connection_uses_first_scanned_usb_port(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("OBD_PORT", raising=False)
+    monkeypatch.setattr(connection, "scan_ports", lambda: ["/dev/cu.usbserial-A"])
+
+    assert OBDConnection().get_port() == "/dev/cu.usbserial-A"
+
+
+def test_connect_probes_wifi_when_no_usb_adapter(monkeypatch: pytest.MonkeyPatch) -> None:
+    opened: list[object] = []
+
+    class FakeOBD:
+        def __init__(self, **kwargs: object) -> None:
+            opened.append(kwargs["portstr"])
+
+        def is_connected(self) -> bool:
+            return True
+
+        def protocol_name(self) -> str:
+            return "CAN"
+
+    monkeypatch.delenv("OBD_PORT", raising=False)
+    monkeypatch.setattr(connection, "scan_ports", lambda: [])
+    monkeypatch.setattr(
+        connection, "probe_wifi_adapters", lambda: ["socket://192.168.0.10:35000"]
+    )
+    monkeypatch.setattr(connection.obd, "OBD", FakeOBD)
+    obd_connection = OBDConnection(max_retries=1)
+
+    assert obd_connection.is_network() is False
+    assert obd_connection.connect() is True
+    assert opened == ["socket://192.168.0.10:35000"]
+    assert obd_connection.is_network() is True
+
+
+def test_wifi_keyword_skips_usb_scan_and_falls_back_to_default(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class FakeOBD:
+        def __init__(self, **kwargs: object) -> None:
+            pass
+
+        def is_connected(self) -> bool:
+            return False
+
+    def fail_scan() -> list[str]:
+        raise AssertionError("USB scan should be skipped for OBD_PORT=wifi")
+
+    monkeypatch.setenv("OBD_PORT", "WiFi")
+    monkeypatch.setattr(connection, "scan_ports", fail_scan)
+    monkeypatch.setattr(connection, "probe_wifi_adapters", lambda: [])
+    monkeypatch.setattr(connection, "get_default_port", lambda: "/dev/default")
+    monkeypatch.setattr(connection.obd, "OBD", FakeOBD)
+    obd_connection = OBDConnection(max_retries=1)
+
+    assert obd_connection.get_port() == "/dev/default"
+    assert obd_connection.connect() is False
+    assert obd_connection.get_port() == "/dev/default"

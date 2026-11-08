@@ -6,6 +6,8 @@ import glob
 import logging
 import os
 import platform
+import re
+import socket
 import time
 
 import obd
@@ -15,6 +17,19 @@ from serial.tools import list_ports
 _ = load_dotenv()
 
 logger = logging.getLogger(__name__)
+
+
+# Well-known default addresses of Wi-Fi ELM327 adapters. Most clones create their own
+# access point (e.g. "WiFi_OBDII") and listen for raw TCP on one of these.
+WIFI_ADAPTER_ADDRESSES: list[tuple[str, int]] = [
+    ("192.168.0.10", 35000),
+    ("192.168.4.1", 35000),
+    ("192.168.1.10", 35000),
+    ("192.168.0.74", 23),
+]
+WIFI_PORT_KEYWORD = "wifi"
+_NETWORK_SCHEMES = ("socket://", "rfc2217://")
+_HOST_PORT_RE = re.compile(r"^[A-Za-z0-9.\-]+:\d{1,5}$")
 
 
 class ConnectionStatus(enum.Enum):
@@ -46,6 +61,41 @@ def get_default_port() -> str:
     return "/dev/ttyUSB0"
 
 
+def is_network_port(port: str) -> bool:
+    """Return True if *port* is a network URL (Wi-Fi adapter) rather than a serial device."""
+    return port.lower().startswith(_NETWORK_SCHEMES)
+
+
+def normalize_port(port: str) -> str:
+    """Turn user-friendly port values into something python-obd/pyserial can open.
+
+    ``192.168.0.10:35000`` becomes ``socket://192.168.0.10:35000``. Serial device
+    paths, COM ports and existing URLs are returned unchanged.
+    """
+    cleaned = port.strip()
+    if _HOST_PORT_RE.match(cleaned) and not cleaned.upper().startswith("COM"):
+        return f"socket://{cleaned}"
+    return cleaned
+
+
+def probe_wifi_adapters(
+    addresses: list[tuple[str, int]] | None = None,
+    timeout: float = 0.5,
+) -> list[str]:
+    """Return ``socket://`` URLs for Wi-Fi ELM327 adapters that accept a TCP connection.
+
+    Only opens and immediately closes a TCP socket — nothing is sent to the car.
+    """
+    found: list[str] = []
+    for host, port in addresses if addresses is not None else WIFI_ADAPTER_ADDRESSES:
+        try:
+            with socket.create_connection((host, port), timeout=timeout):
+                found.append(f"socket://{host}:{port}")
+        except OSError:
+            continue
+    return found
+
+
 def scan_ports() -> list[str]:
     system_name = platform.system()
     ports: list[str] = []
@@ -53,7 +103,16 @@ def scan_ports() -> list[str]:
     if system_name == "Linux":
         ports = glob.glob("/dev/ttyUSB*") + glob.glob("/dev/ttyACM*")
     elif system_name == "Darwin":
-        ports = glob.glob("/dev/cu.usbserial-*") + glob.glob("/dev/tty.usbserial-*")
+        # FTDI (OBDLink EX/SX) and Apple's built-in CH34x driver -> cu.usbserial-*
+        # Older WCH CH340 driver -> cu.wchusbserial*, Silicon Labs CP210x -> cu.SLAB_USBtoUART*
+        # CDC-ACM adapters -> cu.usbmodem*
+        ports = (
+            glob.glob("/dev/cu.usbserial-*")
+            + glob.glob("/dev/tty.usbserial-*")
+            + glob.glob("/dev/cu.wchusbserial*")
+            + glob.glob("/dev/cu.SLAB_USBtoUART*")
+            + glob.glob("/dev/cu.usbmodem*")
+        )
     elif system_name == "Windows":
         ports = [port.device for port in list_ports.comports()]
 
@@ -69,11 +128,19 @@ class OBDConnection:
         timeout: float = 30.0,
         max_retries: int = 3,
     ) -> None:
-        env_port = os.getenv("OBD_PORT")
-        scanned_ports = scan_ports()
-        resolved_port = (
-            port or env_port or (scanned_ports[0] if scanned_ports else get_default_port())
-        )
+        # Port: explicit arg > OBD_PORT env var > detected USB adapter > Wi-Fi probe.
+        # "wifi" (arg or env) skips USB detection and probes Wi-Fi adapters directly.
+        # The Wi-Fi probe runs lazily in connect() so constructing this object never
+        # touches the network.
+        requested_port = port or os.getenv("OBD_PORT") or None
+        resolved_port: str | None
+        if requested_port is not None and requested_port.strip().lower() == WIFI_PORT_KEYWORD:
+            resolved_port = None
+        elif requested_port is not None:
+            resolved_port = normalize_port(requested_port)
+        else:
+            scanned_ports = scan_ports()
+            resolved_port = scanned_ports[0] if scanned_ports else None
 
         # Protocol: explicit arg > OBD_PROTOCOL env var > None (auto-detect)
         # Common values: "6" = ISO 15765-4 CAN 11/500 (most modern cars)
@@ -84,25 +151,36 @@ class OBDConnection:
 
         self._connection: obd.OBD | None = None
         self._status: ConnectionStatus = ConnectionStatus.DISCONNECTED
-        self._port: str = resolved_port
+        self._port: str | None = resolved_port
         self._baudrate: int | None = baudrate
         self._protocol: str | None = resolved_protocol
         self._timeout: float = timeout
         self._max_retries: int = max_retries
         self._platform: str = platform.system()
 
+    def _resolve_port(self) -> str:
+        if self._port is None:
+            wifi_ports = probe_wifi_adapters()
+            if wifi_ports:
+                logger.info("Found Wi-Fi OBD adapter at %s", wifi_ports[0])
+                self._port = wifi_ports[0]
+            else:
+                self._port = get_default_port()
+        return self._port
+
     def connect(self) -> bool:
         self._status = ConnectionStatus.CONNECTING
+        port = self._resolve_port()
         for attempt in range(1, self._max_retries + 1):
             logger.info(
                 "Connecting to OBD adapter on %s (attempt %s/%s)",
-                self._port,
+                port,
                 attempt,
                 self._max_retries,
             )
             try:
                 connection = obd.OBD(
-                    portstr=self._port,
+                    portstr=port,
                     baudrate=self._baudrate or 0,
                     protocol=self._protocol,
                     timeout=self._timeout,
@@ -114,7 +192,7 @@ class OBDConnection:
                     protocol_name = connection.protocol_name()
                     logger.info(
                         "Connected to OBD adapter on %s using protocol %s",
-                        self._port,
+                        port,
                         protocol_name,
                     )
                     return True
@@ -138,7 +216,7 @@ class OBDConnection:
         self._status = ConnectionStatus.FAILED
         logger.error(
             "Failed to connect to OBD adapter on %s after %s attempts",
-            self._port,
+            port,
             self._max_retries,
         )
         return False
@@ -162,7 +240,10 @@ class OBDConnection:
         return self._status
 
     def get_port(self) -> str:
-        return self._port
+        return self._port if self._port is not None else get_default_port()
+
+    def is_network(self) -> bool:
+        return self._port is not None and is_network_port(self._port)
 
     def get_connection(self) -> obd.OBD | None:
         return self._connection
