@@ -9,7 +9,26 @@ Die Software ist **nur lesend**: sie löscht keine Fehlercodes und schreibt nich
 
 ---
 
-## 0. Am einfachsten: die Bedienoberfläche im Browser (Mac & Windows)
+## Schnellstart per Doppelklick
+
+| | Einmalig einrichten | Danach jedes Mal |
+|---|---|---|
+| **Mac** | `Installieren-Mac.command` | `Start-Mac.command` |
+| **Windows** | `Installieren-Windows.bat` | `Start-Windows.bat` |
+
+Die Installation legt eine eigene Python-Umgebung an, installiert alles und öffnet die `.env`
+zum Eintragen des API-Schlüssels. Der Start öffnet das Cockpit im Browser – das Fenster offen
+lassen, solange du es nutzt.
+
+- **Mac:** Beim ersten Mal blockiert macOS heruntergeladene Skripte evtl. („nicht verifizierter
+  Entwickler“). Dann **Rechtsklick → Öffnen → Öffnen**. Voraussetzung: Python 3.11+
+  (`brew install python@3.12` oder python.org).
+- **Windows:** Python 3.11+ von python.org installieren und dabei **„Add python.exe to PATH“**
+  anhaken. Falls SmartScreen warnt: „Weitere Informationen → Trotzdem ausführen“.
+
+---
+
+## 0. Die Bedienoberfläche im Browser (Mac & Windows)
 
 ```bash
 open-mechanic serve --open
