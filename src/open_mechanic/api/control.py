@@ -85,7 +85,11 @@ def _maintenance_due() -> int:
 
 class ControlSession:
     def __init__(
-        self, runner: Runner | None = None, engine_factory: Callable[[], Any] | None = None
+        self,
+        runner: Runner | None = None,
+        engine_factory: Callable[[], Any] | None = None,
+        loop_runner: Runner | None = None,
+        drive_interval: float = 2.0,
     ):
         self.lock = threading.RLock()
         self.runner = runner or _thread_runner
@@ -99,6 +103,10 @@ class ControlSession:
         self.stop_requested = False
         self.skipped: list[str] = []
         self.battery: dict[str, dict[str, Any]] = {}
+        self.loop_runner = loop_runner or _thread_runner
+        self.drive_interval = drive_interval
+        self.drive: dict[str, Any] | None = None
+        self.last_trip: dict[str, Any] | None = None
         self.job: dict[str, Any] = {"kind": None, "running": False}
 
     # --- helpers ------------------------------------------------------------------------
@@ -108,6 +116,8 @@ class ControlSession:
         return self.connection.get_connection()
 
     def _ensure_idle(self) -> None:
+        if self.drive is not None:
+            raise HTTPException(status_code=409, detail="Fahrt-Logger läuft - erst stoppen")
         if self.job.get("running"):
             raise HTTPException(status_code=409, detail="Es läuft bereits ein Vorgang")
 
@@ -147,6 +157,8 @@ class ControlSession:
         self._start("connect", work)
 
     def disconnect(self) -> None:
+        if self.drive is not None:
+            self.stop_drive()
         self._ensure_idle()
         with self.lock:
             if self.connection is not None:
@@ -178,6 +190,8 @@ class ControlSession:
             "model": load_settings().model,
             "send_full_vin": load_settings().send_full_vin,
             "maintenance_due": _maintenance_due(),
+            "drive": self.drive_status(),
+            "last_trip": self.last_trip,
             "phases": [
                 {
                     "key": p.key,
@@ -203,6 +217,8 @@ class ControlSession:
 
     # --- live data ----------------------------------------------------------------------
     def live(self) -> dict[str, Any]:
+        if self.drive is not None:
+            return {"readings": _gauge_payload(self.drive["readings"]), "source": "fahrt"}
         if self.job.get("running") and self.job.get("kind") == "phase":
             return {"readings": self.job.get("live", {}), "source": "scan"}
         raw = self._raw()
@@ -291,6 +307,76 @@ class ControlSession:
         self.last_scan_file = path.name
         self.scan = None
         return path.name
+
+    # --- drive logger / DPF regeneration watch --------------------------------------------
+    def start_drive(self) -> None:
+        from open_mechanic.regen import DRIVE_SENSORS, RegenDetector, Trip
+
+        self._raw()
+        self._ensure_idle()
+        now = time.time()
+        self.drive = {
+            "trip": Trip(started_at=now),
+            "detector": RegenDetector(),
+            "sensors": [s for s in self.sensors if s.name in DRIVE_SENSORS],
+            "readings": {},
+            "last_engine": now,
+        }
+        self.loop_runner(self._drive_loop)
+
+    def _drive_loop(self) -> None:
+        while self.drive is not None:
+            try:
+                self.drive_tick()
+            except Exception as exc:  # keep logging through single bad samples
+                self.message = f"Fahrt-Logger: {exc}"
+            time.sleep(self.drive_interval)
+
+    def drive_tick(self, now: float | None = None) -> None:
+        from open_mechanic.regen import _value
+
+        drive = self.drive
+        if drive is None:
+            return
+        now = now if now is not None else time.time()
+        raw = self._raw()
+        with self.lock:
+            readings = read_all(raw, drive["sensors"])
+        km = _value(readings, "ODOMETER")
+        drive["readings"] = readings
+        drive["trip"].feed(now, readings, km)
+        drive["detector"].feed(now, readings, km)
+        rpm = _value(readings, "RPM")
+        if rpm is not None and rpm > 0:
+            drive["last_engine"] = now
+        elif now - drive["last_engine"] > 60:
+            self.stop_drive(now)  # engine off for a minute -> trip over
+
+    def stop_drive(self, now: float | None = None) -> dict[str, Any]:
+        from open_mechanic.regen import save_trip
+
+        drive = self.drive
+        if drive is None:
+            raise HTTPException(status_code=409, detail="Fahrt-Logger läuft nicht")
+        self.drive = None
+        now = now if now is not None else time.time()
+        drive["detector"].finish(now, drive["trip"].last_km)
+        summary: dict[str, Any] = drive["trip"].summary(drive["detector"].events)
+        save_trip(summary, drive["detector"].events)
+        self.last_trip = summary
+        return summary
+
+    def drive_status(self) -> dict[str, Any] | None:
+        if self.drive is None:
+            return None
+        trip = self.drive["trip"]
+        return {
+            "duration_min": round(trip.duration_s / 60, 1),
+            "distance_km": trip.distance_km,
+            "samples": trip.samples,
+            "regen": self.drive["detector"].state(time.time()),
+            "regens": len(self.drive["detector"].events),
+        }
 
     # --- battery test -------------------------------------------------------------------
     def battery_step(self, step: str) -> None:
@@ -459,6 +545,26 @@ def build_router(session: ControlSession) -> APIRouter:
         )
         save_vehicle_profile(profile)
         return asdict(profile)
+
+    @router.post("/drive/start")
+    def drive_start() -> dict[str, Any]:
+        session.start_drive()
+        return session.status()
+
+    @router.post("/drive/stop")
+    def drive_stop() -> dict[str, Any]:
+        return session.stop_drive()
+
+    @router.get("/regen")
+    def regen() -> dict[str, Any]:
+        from open_mechanic.maintenance import current_mileage
+        from open_mechanic.regen import load_regens, load_trips, regen_stats
+
+        return {
+            "stats": regen_stats(current_mileage()[0]),
+            "regens": load_regens()[-30:][::-1],
+            "trips": load_trips()[-30:][::-1],
+        }
 
     @router.get("/battery")
     def battery() -> dict[str, Any]:

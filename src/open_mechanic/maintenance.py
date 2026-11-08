@@ -91,6 +91,12 @@ def current_mileage() -> tuple[int | None, str | None]:
     for entry in load_logbook():
         if entry.km is not None:
             candidates.append((entry.km, f"Logbuch {entry.date}"))
+    from open_mechanic.regen import load_trips
+
+    for trip in load_trips():
+        end_km = trip.get("end_km")
+        if isinstance(end_km, int | float):
+            candidates.append((int(end_km), f"Fahrt {str(trip.get('started_at', ''))[:10]}"))
     if not candidates:
         return None, None
     km, source = max(candidates, key=lambda item: item[0])

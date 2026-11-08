@@ -92,6 +92,11 @@ def test_current_mileage_sources() -> None:
         )
     )
     assert m.current_mileage() == (187432, "Scan 2026-11-08")
+    from open_mechanic.regen import save_trip
+
+    save_trip({"started_at": "2026-11-09T08:00:00", "end_km": 187460.2, "distance_km": 27}, [])
+    save_trip({"started_at": "2026-11-09T09:00:00", "distance_km": 1}, [])
+    assert m.current_mileage() == (187460, "Fahrt 2026-11-09")
 
 
 def test_overview_prompt_and_cli(monkeypatch: pytest.MonkeyPatch) -> None:

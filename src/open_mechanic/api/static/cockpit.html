@@ -22,6 +22,7 @@
   --fg: #111114; --muted: #62626b; --redglow: rgba(225,6,0,.18);
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 html, body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.5 var(--font); }
 a { color: var(--red2); }
 button, input, select, textarea { font: inherit; color: inherit; }
@@ -143,6 +144,16 @@ th { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spa
 .bstep:last-child { border-bottom: 0; }
 .bstep .bval { font-size: 22px; font-weight: 900; font-variant-numeric: tabular-nums; }
 .bstep .good, .bstep .ok { color: var(--ok); } .bstep .warn { color: var(--warn); } .bstep .bad, .bstep .fail { color: var(--crit); }
+.regen-banner { display: flex; gap: 14px; align-items: center; margin: 14px 0 0; padding: 16px 18px; border-radius: var(--radius);
+  background: linear-gradient(90deg, var(--red), #8a0400); color: #fff; box-shadow: 0 10px 34px var(--redglow); animation: glow 1.6s ease-in-out infinite; }
+.regen-banner[hidden] { display: none; }
+.regen-icon { font-size: 30px; }
+@keyframes glow { 50% { box-shadow: 0 0 0 4px rgba(225,6,0,.25), 0 10px 34px var(--redglow); } }
+.g-tiles { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); }
+.tile { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; }
+.tile .v { font-size: 28px; font-weight: 900; font-variant-numeric: tabular-nums; }
+.tile .l { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .08em; font-weight: 700; }
+.tile.bad .v { color: var(--crit); } .tile.warn .v { color: var(--warn); } .tile.good .v { color: var(--ok); }
 .code { font-weight: 800; color: var(--red2); font-variant-numeric: tabular-nums; }
 .toast { position: fixed; right: 16px; bottom: 16px; max-width: 360px; padding: 12px 16px; border-radius: 12px; background: var(--card);
   border: 1px solid var(--line); border-left: 4px solid var(--red); box-shadow: 0 10px 30px rgba(0,0,0,.35); display: none; z-index: 20; }
@@ -164,6 +175,7 @@ footer { color: var(--muted); font-size: 12px; padding: 20px 0 40px; border-top:
   <nav id="nav" aria-label="Bereiche">
     <button data-view="cockpit" aria-current="page">Cockpit</button>
     <button data-view="scan">Komplett-Scan</button>
+    <button data-view="dpf">DPF</button>
     <button data-view="reports">Berichte</button>
     <button data-view="logbook">Logbuch</button>
     <button data-view="settings">Einstellungen</button>
@@ -185,6 +197,12 @@ footer { color: var(--muted); font-size: 12px; padding: 20px 0 40px; border-top:
       <button class="btn btn-red" id="hero-connect">Verbinden</button>
       <button class="btn btn-ghost" id="hero-scan">Komplett-Scan starten</button>
     </div>
+  </div>
+
+  <div class="regen-banner" id="regen-banner" hidden role="alert">
+    <div class="regen-icon" aria-hidden="true">🔥</div>
+    <div><strong id="regen-title">DPF-Regeneration läuft</strong>
+      <div id="regen-text">Motor jetzt nicht abstellen. Möglichst gleichmäßig weiterfahren (Landstraße/Autobahn), bis sie abgeschlossen ist.</div></div>
   </div>
 
   <!-- ===================== COCKPIT ===================== -->
@@ -210,6 +228,15 @@ footer { color: var(--muted); font-size: 12px; padding: 20px 0 40px; border-top:
         <div id="codes" class="msg"></div>
         <p class="small muted">Nur lesend – open-mechanic löscht keine Fehler.</p>
       </div>
+      <div class="card" id="drive-card">
+        <h3>Fahrt-Logger &amp; DPF-Wächter</h3>
+        <p class="small muted">Vor dem Losfahren starten – zeichnet die Fahrt auf und meldet DPF-Regenerationen. Stoppt automatisch, wenn der Motor eine Minute aus ist.</p>
+        <div id="drive-info" class="msg"></div>
+        <div class="row" style="margin-top:10px">
+          <div style="flex:0 0 auto"><button class="btn btn-red" id="drive-start">Fahrt starten</button></div>
+          <div style="flex:0 0 auto"><button class="btn btn-ghost" id="drive-stop">Fahrt beenden</button></div>
+        </div>
+      </div>
       <div class="card" id="battery-card">
         <h3>Batterie-Test</h3>
         <p class="small muted">Misst direkt an der OBD-Buchse. Drei Schritte – einzeln ausführbar.</p>
@@ -225,6 +252,17 @@ footer { color: var(--muted); font-size: 12px; padding: 20px 0 40px; border-top:
     <h2>Komplett-Scan <span class="tag">alle Sensoren · 3 Phasen</span></h2>
     <div class="steps" id="steps"></div>
     <div id="scan-body"></div>
+  </section>
+
+  <!-- ===================== DPF ===================== -->
+  <section class="view" id="view-dpf">
+    <h2>DPF-Regenerationen <span class="tag">aus dem Fahrt-Logger</span></h2>
+    <div class="grid g-tiles" id="dpf-tiles"></div>
+    <p class="small muted" id="dpf-hint"></p>
+    <h2>Regenerationen</h2>
+    <div id="dpf-regens"></div>
+    <h2>Fahrten</h2>
+    <div id="dpf-trips"></div>
   </section>
 
   <!-- ===================== REPORTS ===================== -->
@@ -340,6 +378,7 @@ function show(view) {
   }
   for (const s of document.querySelectorAll("section.view")) s.classList.toggle("active", s.id === "view-" + view);
   if (view === "reports") loadReports();
+  if (view === "dpf") loadDpf();
   if (view === "logbook") loadLogbook();
   if (view === "settings") loadSettings();
   if (view === "scan") { LAST_SCAN_KEY = ""; renderScan(); }
@@ -417,6 +456,51 @@ function renderStatus(s) {
   $("#btn-codes").disabled = s.state !== "connected" || (s.job && s.job.running);
   if (VIEW === "scan") renderScan();
   if (VIEW === "cockpit") loadBattery();
+  renderDrive(s);
+}
+function renderDrive(s) {
+  const d = s.drive, connected = s.state === "connected";
+  const banner = $("#regen-banner");
+  banner.hidden = !(d && d.regen && d.regen.active);
+  if (!banner.hidden) {
+    const r = d.regen;
+    $("#regen-title").textContent = `DPF-Regeneration läuft seit ${fmt((r.seconds || 0) / 60, 1)} min${r.method === "temperatur" ? " (vermutet)" : ""}`;
+    $("#regen-text").textContent = `${r.temp !== null ? fmt(r.temp) + " °C" : ""}${r.trigger !== null ? " · Beladung ~" + fmt(r.trigger) + " %" : ""} — Motor jetzt nicht abstellen. Möglichst gleichmäßig weiterfahren (Landstraße/Autobahn), bis sie abgeschlossen ist.`;
+  }
+  const info = $("#drive-info"); info.textContent = "";
+  if (d) info.append(el("strong", { class: "sev-info", text: "● Aufzeichnung läuft " }), `${fmt(d.duration_min, 1)} min · ${fmt(d.distance_km, 1)} km · ${d.regens} Regeneration(en)`);
+  else if (s.last_trip) { const t = s.last_trip; info.append(`Letzte Fahrt: ${fmt(t.distance_km, 1)} km in ${fmt(t.duration_min, 1)} min · ${t.regens} Regeneration(en)${t.regens_aborted ? ", " + t.regens_aborted + " abgebrochen" : ""}${t.short_trip ? " · Kurzstrecke" : ""}`); }
+  $("#drive-start").disabled = !connected || !!d || (s.job && s.job.running);
+  $("#drive-stop").disabled = !d;
+}
+$("#drive-start").onclick = async () => { try { renderStatus(await api("/api/control/drive/start", {})); toast("Fahrt-Logger läuft. Gute Fahrt!"); } catch (e) { toast(e.message); } };
+$("#drive-stop").onclick = async () => { try { const t = await api("/api/control/drive/stop", {}); toast(`Fahrt gespeichert: ${fmt(t.distance_km, 1)} km, ${t.regens} Regeneration(en).`); refresh(); } catch (e) { toast(e.message); } };
+
+/* ---------- DPF view ---------- */
+async function loadDpf() {
+  try {
+    const d = await api("/api/control/regen"); const st = d.stats;
+    const tiles = $("#dpf-tiles"); tiles.textContent = "";
+    const tile = (label, value, tone = "") => el("div", { class: "tile " + tone }, el("div", { class: "v", text: value }), el("div", { class: "l", text: label }));
+    tiles.append(tile("Regenerationen", fmt(st.count)), tile("abgebrochen", fmt(st.aborted), st.aborted ? "bad" : "good"),
+      tile("Ø Abstand", st.avg_km_between ? fmt(st.avg_km_between) + " km" : "–", st.avg_km_between && st.avg_km_between < 200 ? "warn" : ""),
+      tile("seit der letzten", st.km_since_last !== null ? fmt(st.km_since_last) + " km" : "–"),
+      tile("Kurzstrecken", st.short_trip_share !== null ? st.short_trip_share + " %" : "–", st.short_trip_share > 50 ? "warn" : ""),
+      tile("Fahrten", `${fmt(st.trips)} · ${fmt(st.total_km)} km`));
+    $("#dpf-hint").textContent = st.trips ? (st.aborted ? "Abgebrochene Regenerationen entstehen meist durch Kurzstrecken. Gelegentlich 20–30 min Landstraße/Autobahn hilft dem Filter." : "") : "Noch keine Fahrten – im Cockpit „Fahrt starten“ drücken, bevor du losfährst.";
+    const table = (head, rows) => rows.length ? el("div", { class: "card scroll" }, el("table", {}, el("tr", {}, head.map((h) => el("th", { text: h }))), rows)) : el("div", { class: "empty", text: "Noch keine Einträge." });
+    $("#dpf-regens").textContent = "";
+    $("#dpf-regens").append(table(["Beginn", "Dauer", "Erkennung", "Beladung", "Ergebnis"], d.regens.map((r) => el("tr", {},
+      el("td", { text: r.started_at.replace("T", " ").slice(0, 16) }), el("td", { text: fmt(r.duration_s / 60, 1) + " min" }),
+      el("td", { text: r.method === "status" ? "Steuergerät" : "Temperatur (vermutet)" }),
+      el("td", { text: r.trigger_start !== null && r.trigger_end !== null ? `${fmt(r.trigger_start)} → ${fmt(r.trigger_end)} %` : "–" }),
+      el("td", {}, el("span", { class: "badge " + (r.completed ? "sev-info" : "sev-critical"), text: r.completed ? "abgeschlossen" : "abgebrochen" }), " ", el("span", { class: "small muted", text: r.completed ? "" : r.reason }))))));
+    $("#dpf-trips").textContent = "";
+    $("#dpf-trips").append(table(["Start", "Strecke", "Dauer", "max. Kühlmittel", "Regenerationen", ""], d.trips.map((t) => el("tr", {},
+      el("td", { text: t.started_at.replace("T", " ").slice(0, 16) }), el("td", { text: fmt(t.distance_km, 1) + " km" }), el("td", { text: fmt(t.duration_min, 1) + " min" }),
+      el("td", { text: t.max_coolant !== null ? fmt(t.max_coolant) + " °C" : "–" }), el("td", { text: `${t.regens}${t.regens_aborted ? " (" + t.regens_aborted + " abgebr.)" : ""}` }),
+      el("td", {}, t.short_trip ? el("span", { class: "badge sev-warning", text: "Kurzstrecke" }) : "")))));
+  } catch (e) { $("#dpf-tiles").textContent = e.message; }
 }
 async function refresh() {
   try { renderStatus(await api("/api/control/status")); } catch (e) { $("#conn-text").textContent = "Server nicht erreichbar"; }

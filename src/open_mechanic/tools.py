@@ -36,10 +36,12 @@ from open_mechanic.scan_cli import (
     run_check,
     run_compare,
     run_diagnose,
+    run_drive,
     run_export,
     run_list_scans,
     run_logbook,
     run_pid_test,
+    run_regen,
     run_report,
     run_restore,
     run_scan,
@@ -223,6 +225,10 @@ def main(argv: list[str] | None = None) -> int:
         return run_report(args, console)
     if args.command == "ble-scan":
         return run_ble_scan(args, console)
+    if args.command == "drive":
+        return run_drive(args, console)
+    if args.command == "regen":
+        return run_regen(console)
     if args.command == "battery":
         return run_battery(args, console)
     if args.command == "service":

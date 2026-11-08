@@ -57,7 +57,7 @@ from open_mechanic.local_store import VehicleProfile
 from open_mechanic.monitor_tests import is_near_limit, read_monitor_tests
 from open_mechanic.pid_packs import load_packs
 from open_mechanic.report_html import render_report
-from open_mechanic.sensors import Reading, discover_sensors, label_for
+from open_mechanic.sensors import Reading, discover_sensors, label_for, read_all
 from open_mechanic.trends import (
     format_series_for_prompt,
     load_all_scans,
@@ -136,6 +136,11 @@ def add_scan_parsers(subparsers: Any, add_connection_args: Any) -> None:
     pid_test.add_argument("--formula", default=None, help="Formel testen, z. B. (A*256+B)/100")
 
     subparsers.add_parser("service", help="Wartungs-Erinnerungen anzeigen")
+
+    drive = subparsers.add_parser("drive", help="Fahrt-Logger mit DPF-Regenerations-Wächter")
+    add_connection_args(drive)
+    drive.add_argument("--interval", type=float, default=2.0, help="Sekunden zwischen Messungen")
+    subparsers.add_parser("regen", help="DPF-Regenerationen und Fahrten auswerten")
 
     battery = subparsers.add_parser(
         "battery", help="Batterie-Test: Ruhe-, Anlass- und Ladespannung"
@@ -949,4 +954,113 @@ def run_battery(args: argparse.Namespace, console: Console) -> int:
     if results:
         save_result(results)
         console.print("[dim]Ergebnis gespeichert - fließt in künftige Diagnosen ein.[/dim]")
+    return 0
+
+
+def _drive_text(trip: Any, detector: Any, now: float) -> Text:
+    state = detector.state(now)
+    text = Text()
+    text.append("Fahrt-Logger", style="bold cyan")
+    text.append(
+        f"  {trip.duration_s / 60:.1f} min · {trip.distance_km} km · {trip.samples} Messungen",
+        style="dim",
+    )
+    if state["active"]:
+        minutes = (state["seconds"] or 0) / 60
+        text.append(f"\n🔥 DPF-Regeneration läuft seit {minutes:.1f} min", style="bold red")
+        text.append(
+            " - Motor jetzt nicht abstellen, möglichst gleichmäßig weiterfahren.", style="red"
+        )
+    else:
+        text.append("\nKeine Regeneration aktiv.", style="green")
+    if state["temp"] is not None:
+        text.append(f"  Abgas/DPF {state['temp']:.0f} °C", style="dim")
+    if state["trigger"] is not None:
+        text.append(f"  Beladung ~{state['trigger']:.0f} %", style="dim")
+    text.append("\nCtrl-C beendet die Aufzeichnung.", style="dim")
+    return text
+
+
+def run_drive(
+    args: argparse.Namespace, console: Console, sleep: Any = None, clock: Any = None
+) -> int:
+    import time
+
+    from open_mechanic.regen import DRIVE_SENSORS, RegenDetector, Trip, _value, save_trip
+
+    pause = sleep or time.sleep
+    now = clock or time.time
+    connection = OBDConnection(
+        port=getattr(args, "port", None),
+        protocol=getattr(args, "protocol", None),
+        baudrate=getattr(args, "baudrate", 115200),
+        timeout=getattr(args, "timeout", 10.0),
+        max_retries=1,
+    )
+    if not connection.connect():
+        console.print("[yellow]Keine Verbindung zum OBD-Adapter.[/yellow]")
+        return 1
+    raw = connection.get_connection()
+    sensors = [s for s in discover_sensors(raw) if s.name in DRIVE_SENSORS]
+    trip, detector = Trip(started_at=now()), RegenDetector()
+    try:
+        with Live(console=console, refresh_per_second=2) as live:
+            while True:
+                ts = now()
+                readings = read_all(raw, sensors)
+                km = _value(readings, "ODOMETER")
+                trip.feed(ts, readings, km)
+                detector.feed(ts, readings, km)
+                live.update(_drive_text(trip, detector, ts))
+                pause(float(getattr(args, "interval", 2.0)))
+    except KeyboardInterrupt:
+        pass
+    finally:
+        connection.disconnect()
+    detector.finish(now(), trip.last_km)
+    summary = trip.summary(detector.events)
+    save_trip(summary, detector.events)
+    console.print(
+        f"[green]Fahrt gespeichert:[/green] {summary['distance_km']} km, {summary['duration_min']} min, "
+        f"{summary['regens']} Regeneration(en), davon {summary['regens_aborted']} abgebrochen"
+    )
+    for event in detector.events:
+        style = "green" if event.completed else "red"
+        console.print(
+            f"  [{style}]{event.started_at[11:16]} {event.duration_s / 60:.1f} min: {event.reason}[/]"
+        )
+    return 0
+
+
+def run_regen(console: Console) -> int:
+    from open_mechanic.maintenance import current_mileage
+    from open_mechanic.regen import load_regens, regen_stats
+
+    stats = regen_stats(current_mileage()[0])
+    if not stats["trips"] and not stats["count"]:
+        console.print(
+            "[yellow]Noch keine Fahrten aufgezeichnet.[/yellow] [dim]Starten mit: open-mechanic drive[/dim]"
+        )
+        return 0
+    table = Table(title="DPF-Regenerationen", show_header=False, border_style="dim")
+    table.add_column("", style="bold")
+    table.add_column("")
+    table.add_row("Fahrten", f"{stats['trips']} ({stats['total_km']} km)")
+    table.add_row("Regenerationen", f"{stats['count']} (abgebrochen: {stats['aborted']})")
+    table.add_row("Ø Abstand", f"{stats['avg_km_between']} km" if stats["avg_km_between"] else "-")
+    table.add_row(
+        "Seit der letzten",
+        f"{stats['km_since_last']} km" if stats["km_since_last"] is not None else "-",
+    )
+    table.add_row(
+        "Kurzstrecken",
+        f"{stats['short_trip_share']} %" if stats["short_trip_share"] is not None else "-",
+    )
+    console.print(table)
+    for event in load_regens()[-10:]:
+        style = "green" if event.get("completed") else "red"
+        console.print(
+            f"  [{style}]{event.get('started_at', '')[:16].replace('T', ' ')} · "
+            f"{float(event.get('duration_s') or 0) / 60:.1f} min · {event.get('reason')}[/]"
+        )
     return 0

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 # pyright: reportMissingTypeStubs=false
 import random
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from types import SimpleNamespace
@@ -27,7 +28,10 @@ from obd.UnitsAndScaling import Unit
 from open_mechanic.extended_pids import EXTENDED_COMMANDS, PID_BITMASK_COMMANDS, bitmask_base_pid
 
 SIM_SCHEME = "sim://"
-SCENARIOS: tuple[str, ...] = ("healthy", "dpf", "lean")
+SCENARIOS: tuple[str, ...] = ("healthy", "dpf", "lean", "regen")
+# sim://regen: driving, a DPF regeneration starts after 20 s and runs for 70 s
+REGEN_START_S = 20.0
+REGEN_LENGTH_S = 70.0
 
 # (idle, revved, drive) operating points
 _RPM = {"idle": 800.0, "revved": 2500.0, "drive": 2100.0}
@@ -68,11 +72,15 @@ def scenario_from_port(port: str) -> str:
 
 
 class SimulatedOBD:
-    def __init__(self, scenario: str = "healthy", seed: int = 7) -> None:
+    def __init__(
+        self, scenario: str = "healthy", seed: int = 7, clock: Callable[[], float] = time.monotonic
+    ) -> None:
         if scenario not in SCENARIOS:
             raise ValueError(f"Unknown simulator scenario {scenario!r}")
         self.scenario = scenario
-        self.phase = "idle"
+        self._clock = clock
+        self._t0 = clock()
+        self.phase = "drive" if scenario == "regen" else "idle"
         self.battery_mode = "charge"
         self._battery_reads = 0
         self._rng = random.Random(seed)
@@ -95,6 +103,25 @@ class SimulatedOBD:
 
     def simulate_phase(self, phase: str) -> None:
         self.phase = phase
+
+    def regen_progress(self) -> float | None:
+        """0..1 while the simulated regeneration runs (sim://regen only), else None."""
+        if self.scenario != "regen":
+            return None
+        elapsed = self._clock() - self._t0 - REGEN_START_S
+        return elapsed / REGEN_LENGTH_S if 0 <= elapsed < REGEN_LENGTH_S else None
+
+    def _regen_trigger(self) -> float:
+        if self.scenario != "regen":
+            return 86.0 if self.scenario == "dpf" else 23.0
+        progress = self.regen_progress()
+        if progress is not None:
+            return round(86.0 - 70.0 * progress, 1)
+        return 86.0 if self._clock() - self._t0 < REGEN_START_S else 16.0
+
+    def _driven_km(self) -> float:
+        """sim://regen drives at ~75 km/h, so the odometer advances; other scenarios stand still."""
+        return (self._clock() - self._t0) * 75 / 3600 if self.scenario == "regen" else 0.0
 
     def simulate_battery(self, mode: str) -> None:
         self.battery_mode = mode
@@ -142,7 +169,7 @@ class SimulatedOBD:
 
     def _build_handlers(self) -> dict[str, Callable[[], Any]]:
         lean = self.scenario == "lean"
-        dpf = self.scenario == "dpf"
+        dpf = self.scenario in {"dpf", "regen"}
 
         def rpm() -> Any:
             return self._noise(_RPM[self.phase], 40) * Unit.rpm
@@ -173,7 +200,7 @@ class SimulatedOBD:
             ),
             "BAROMETRIC_PRESSURE": lambda: 99 * Unit.kilopascal,
             "FUEL_TYPE": lambda: "Gasoline" if lean else "Diesel",
-            "ODOMETER": lambda: 187_432.4 * Unit.km,
+            "ODOMETER": lambda: round(187_432.4 + self._driven_km(), 1) * Unit.km,
             "BOOST_PRESSURE": lambda: {
                 "COMMANDED_A": self._noise(105 if self.phase == "idle" else 180, 3)
                 * Unit.kilopascal,
@@ -190,15 +217,23 @@ class SimulatedOBD:
             },
             "DPF_TEMP": lambda: {
                 "B1_INLET": Unit.Quantity(
-                    self._noise(170 if self.phase == "idle" else 360, 10), Unit.celsius
+                    self._noise(
+                        610
+                        if self.regen_progress() is not None
+                        else 170
+                        if self.phase == "idle"
+                        else 360,
+                        10,
+                    ),
+                    Unit.celsius,
                 ),
                 "B1_OUTLET": Unit.Quantity(
                     self._noise(160 if self.phase == "idle" else 340, 10), Unit.celsius
                 ),
             },
             "DIESEL_AFTERTREATMENT": lambda: {
-                "DPF_REGEN_ACTIVE": 0,
-                "DPF_REGEN_TRIGGER": (86.0 if dpf else 23.0) * Unit.percent,
+                "DPF_REGEN_ACTIVE": 1 if self.regen_progress() is not None else 0,
+                "DPF_REGEN_TRIGGER": self._regen_trigger() * Unit.percent,
                 "AVG_DISTANCE_BETWEEN_REGEN": (95 if dpf else 420) * Unit.km,
             },
             "GET_DTC": lambda: [("P2002", "")] if dpf else [],
