@@ -12,12 +12,18 @@ import time
 from typing import cast
 
 import obd
+import serial
 from dotenv import load_dotenv
 from serial.tools import list_ports
 
 from open_mechanic.simulator import is_sim_port, open_simulator
 
 _ = load_dotenv()
+
+# Make ble://... URLs (Bluetooth LE adapters) available to pyserial / python-obd.
+if "open_mechanic.serial_handlers" not in serial.protocol_handler_packages:
+    serial.protocol_handler_packages.append("open_mechanic.serial_handlers")
+BLE_PORT_KEYWORD = "ble"
 
 logger = logging.getLogger(__name__)
 
@@ -76,6 +82,8 @@ def normalize_port(port: str) -> str:
     paths, COM ports and existing URLs are returned unchanged.
     """
     cleaned = port.strip()
+    if cleaned.lower() == BLE_PORT_KEYWORD:
+        return "ble://"
     if _HOST_PORT_RE.match(cleaned) and not cleaned.upper().startswith("COM"):
         return f"socket://{cleaned}"
     return cleaned
@@ -115,6 +123,7 @@ def scan_ports() -> list[str]:
             + glob.glob("/dev/cu.wchusbserial*")
             + glob.glob("/dev/cu.SLAB_USBtoUART*")
             + glob.glob("/dev/cu.usbmodem*")
+            + glob.glob("/dev/cu.OBD*")  # classic Bluetooth SPP adapters (e.g. OBDLink MX+)
         )
     elif system_name == "Windows":
         ports = [port.device for port in list_ports.comports()]

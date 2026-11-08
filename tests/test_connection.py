@@ -196,10 +196,12 @@ def test_scan_ports_macos_includes_common_usb_adapter_drivers(
         "/dev/cu.wchusbserial*": ["/dev/cu.wchusbserial1410"],
         "/dev/cu.SLAB_USBtoUART*": ["/dev/cu.SLAB_USBtoUART"],
         "/dev/cu.usbmodem*": ["/dev/cu.usbmodem101"],
+        "/dev/cu.OBD*": ["/dev/cu.OBDLinkMXPlus"],
     }
     monkeypatch.setattr(connection.glob, "glob", lambda pattern: devices[pattern])
 
     assert scan_ports() == [
+        "/dev/cu.OBDLinkMXPlus",
         "/dev/cu.SLAB_USBtoUART",
         "/dev/cu.usbmodem101",
         "/dev/cu.usbserial-A50285BI",

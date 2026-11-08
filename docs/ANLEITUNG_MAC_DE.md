@@ -44,6 +44,7 @@ open-mechanic sucht den Adapter automatisch in dieser Reihenfolge:
 |---|---|
 | **USB** (empfohlen) | Mit USB-C-auf-USB-A-Adapter anstecken. Nichts konfigurieren. |
 | **WLAN-Dongle** | Mac mit dem WLAN des Dongles verbinden (z. B. „WiFi_OBDII“). Optional `OBD_PORT=wifi` oder die genaue Adresse `OBD_PORT=192.168.0.10:35000`. |
+| **Bluetooth LE** (z. B. OBDLink CX, Vgate iCar Pro BLE) | `pip install -e ".[ble]"`, dann `open-mechanic ble-scan` und `OBD_PORT=ble` (erstes OBD-Gerät) oder `--port "ble://OBDLink CX"`. Das WLAN bleibt frei, also Internet und Auslesen gleichzeitig. Beim ersten Mal fragt macOS nach der Bluetooth-Erlaubnis für das Terminal. |
 | **Ohne Auto testen** | `--port sim://healthy`, `sim://dpf` (verstopfter DPF) oder `sim://lean` (mageres Gemisch) |
 
 > **WLAN-Dongle und Internet:** Solange der Mac im Dongle-WLAN ist, hat er meist kein

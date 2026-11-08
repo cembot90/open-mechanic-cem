@@ -109,6 +109,9 @@ def add_scan_parsers(subparsers: Any, add_connection_args: Any) -> None:
 
     subparsers.add_parser("scans", help="Gespeicherte Scans auflisten")
 
+    ble_scan = subparsers.add_parser("ble-scan", help="Bluetooth-LE-OBD-Adapter in der Nähe suchen")
+    ble_scan.add_argument("--timeout", type=float, default=8.0, help="Suchdauer in Sekunden")
+
     report = subparsers.add_parser("report", help="HTML-Bericht eines Scans (für die Werkstatt)")
     report.add_argument("--file", type=Path, default=None, help="Scan-Datei (Standard: letzter)")
     report.add_argument("--out", type=Path, default=None, help="Ziel-HTML")
@@ -543,4 +546,27 @@ def run_report(args: argparse.Namespace, console: Console) -> int:
         import webbrowser
 
         webbrowser.open(out.resolve().as_uri())
+    return 0
+
+
+def run_ble_scan(args: argparse.Namespace, console: Console) -> int:
+    from open_mechanic.ble import BLEError, discover_devices
+
+    try:
+        with console.status("Suche Bluetooth-LE-Geräte..."):
+            devices = discover_devices(float(getattr(args, "timeout", 8.0)))
+    except BLEError as exc:
+        console.print(f"[red]{exc}[/red]")
+        return 1
+    if not devices:
+        console.print("[yellow]Keine BLE-Geräte gefunden. Zündung an? Bluetooth erlaubt?[/yellow]")
+        return 0
+    table = Table(title="Bluetooth-LE-Geräte", border_style="dim")
+    table.add_column("Name", style="bold")
+    table.add_column("Adresse")
+    table.add_column("OBD?")
+    for name, address, obd_like in devices:
+        table.add_row(name, address, "[green]wahrscheinlich[/green]" if obd_like else "")
+    console.print(table)
+    console.print('[dim]Verbinden mit: --port "ble://NAME" oder OBD_PORT=ble in der .env[/dim]')
     return 0
