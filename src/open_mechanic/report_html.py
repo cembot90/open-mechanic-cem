@@ -1,0 +1,198 @@
+"""Standalone HTML report of a scan - to read on the Mac or show the workshop."""
+
+from __future__ import annotations
+
+from html import escape
+from typing import Any
+
+from open_mechanic.fullscan import PHASES, ScanReport
+from open_mechanic.sensors import label_for
+
+SEVERITY_LABEL: dict[str, str] = {
+    "info": "OK / Info",
+    "warning": "Warnung",
+    "critical": "Kritisch",
+    "do_not_drive": "Nicht weiterfahren",
+}
+DIFFICULTY_LABEL: dict[str, str] = {
+    "easy": "leicht",
+    "moderate": "mittel",
+    "hard": "schwer",
+    "professional_only": "nur Werkstatt",
+}
+URGENCY_LABEL: dict[str, str] = {
+    "immediate": "sofort",
+    "soon": "in den nächsten Tagen",
+    "next_service": "bei der nächsten Inspektion",
+    "monitor": "beobachten",
+}
+
+CSS = """
+:root { --bg:#ffffff; --fg:#1d1d1f; --muted:#6e6e73; --line:#e5e5ea; --card:#f5f5f7;
+  --ok:#1a7f37; --warn:#9a6700; --crit:#cf222e; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg:#161618; --fg:#f5f5f7; --muted:#a1a1a6; --line:#38383c; --card:#202023;
+    --ok:#3fb950; --warn:#d29922; --crit:#f85149; }
+}
+* { box-sizing: border-box; }
+body { margin:0; padding:24px 16px 64px; background:var(--bg); color:var(--fg);
+  font:15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+main { max-width: 960px; margin: 0 auto; }
+h1 { font-size: 26px; margin: 0 0 4px; }
+h2 { font-size: 19px; margin: 32px 0 8px; }
+h3 { font-size: 16px; margin: 20px 0 6px; }
+.muted { color: var(--muted); }
+.card { background: var(--card); border-radius: 12px; padding: 16px; margin: 12px 0; }
+.badge { display:inline-block; padding:2px 10px; border-radius:999px; font-weight:600;
+  border:1px solid currentColor; }
+.info, .normal { color: var(--ok); } .warning, .auffaellig { color: var(--warn); }
+.critical, .do_not_drive, .kritisch { color: var(--crit); }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 14px; }
+th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line);
+  vertical-align: top; }
+td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+ul, ol { padding-left: 22px; }
+footer { margin-top: 40px; font-size: 13px; }
+"""
+
+
+def _e(value: Any) -> str:
+    return escape("" if value is None else str(value))
+
+
+def _num(value: Any) -> str:
+    if isinstance(value, float):
+        return f"{value:g}"
+    return _e(value if value is not None else "–")
+
+
+def _phase_title(key: Any) -> str:
+    phase = PHASES.get(str(key))
+    return phase.title if phase is not None else str(key)
+
+
+def _list(items: list[str], ordered: bool = True) -> str:
+    tag = "ol" if ordered else "ul"
+    return f"<{tag}>" + "".join(f"<li>{_e(item)}</li>" for item in items) + f"</{tag}>"
+
+
+def _diagnosis_html(diagnosis: dict[str, Any]) -> str:
+    severity = str(diagnosis.get("severity", ""))
+    cost = diagnosis.get("estimated_cost") or {}
+    parts = [
+        "<h2>KI-Diagnose</h2>",
+        '<div class="card">',
+        f'<p><span class="badge {_e(severity)}">{_e(SEVERITY_LABEL.get(severity, severity))}</span> '
+        f"&nbsp;Dringlichkeit: <strong>"
+        f"{_e(URGENCY_LABEL.get(str(diagnosis.get('urgency')), diagnosis.get('urgency')))}"
+        "</strong></p>",
+        f"<p>{_e(diagnosis.get('summary'))}</p>",
+        "</div>",
+    ]
+    readings = diagnosis.get("notable_readings") or []
+    if readings:
+        rows = "".join(
+            f"<tr><td>{_e(label_for(str(r.get('sensor', ''))))}</td><td>{_e(_phase_title(r.get('phase')))}</td>"
+            f"<td>{_e(r.get('observation'))}</td>"
+            f'<td class="{_e(r.get("assessment"))}">{_e(r.get("assessment"))}</td></tr>'
+            for r in readings
+        )
+        parts.append(
+            '<h3>Auffällige / relevante Werte</h3><div class="scroll"><table>'
+            "<tr><th>Sensor</th><th>Phase</th><th>Beobachtung</th><th>Bewertung</th></tr>"
+            f"{rows}</table></div>"
+        )
+    if diagnosis.get("phase_comparison"):
+        parts.append(f"<h3>Phasen-Vergleich</h3><p>{_e(diagnosis['phase_comparison'])}</p>")
+    for heading, key in (
+        ("Mögliche Ursachen", "likely_causes"),
+        ("Reparatur-Schritte", "repair_steps"),
+        ("Empfohlene nächste Schritte", "recommended_follow_up"),
+        ("Hinweise zur Datenqualität", "data_quality_notes"),
+    ):
+        items = diagnosis.get(key) or []
+        if items:
+            parts.append(f"<h3>{heading}</h3>{_list([str(i) for i in items])}")
+    parts.append(
+        f"<p><strong>Kosten (Schätzung):</strong> {_e(cost.get('low'))} – {_e(cost.get('high'))} "
+        f"{_e(cost.get('currency'))} &nbsp;·&nbsp; <strong>Selbst machbar:</strong> "
+        f"{'ja' if diagnosis.get('diy_feasible') else 'nein'} ({_e(DIFFICULTY_LABEL.get(str(diagnosis.get('diy_difficulty')), diagnosis.get('diy_difficulty')))})</p>"
+    )
+    parts.append(
+        f'<p class="muted">{_e(diagnosis.get("disclaimer"))} Modell: {_e(diagnosis.get("model"))}</p>'
+    )
+    return "\n".join(parts)
+
+
+def render_report(report: ScanReport) -> str:
+    vehicle = report.vehicle or {}
+    title = (
+        " ".join(str(vehicle.get(k, "")) for k in ("year", "make", "model")).strip() or "Fahrzeug"
+    )
+    mileage = vehicle.get("mileage")
+    meta = [
+        f"Scan vom {_e(report.created_at.replace('T', ' '))}",
+        f"{mileage:,} km".replace(",", ".") if isinstance(mileage, int) else None,
+        f"VIN {_e(report.vin)}" if report.vin else None,
+        f"{report.sensor_count} Sensoren",
+        _e(report.protocol),
+    ]
+    body: list[str] = [
+        f"<h1>{_e(title)}</h1>",
+        f'<p class="muted">{" · ".join(m for m in meta if m)}</p>',
+    ]
+    if report.notes:
+        body.append(f'<div class="card"><strong>Symptome:</strong> {_e(report.notes)}</div>')
+    if report.diagnosis:
+        body.append(_diagnosis_html(report.diagnosis))
+
+    body.append("<h2>Fehlercodes</h2>")
+    if report.dtcs:
+        rows = "".join(
+            f"<tr><td><strong>{_e(d.get('code'))}</strong></td><td>{_e(d.get('status'))}</td>"
+            f"<td>{_e(d.get('description'))}</td></tr>"
+            for d in report.dtcs
+        )
+        body.append(
+            '<div class="scroll"><table><tr><th>Code</th><th>Status</th><th>Beschreibung</th></tr>'
+            f"{rows}</table></div>"
+        )
+    else:
+        body.append('<p class="info">Keine Fehlercodes gespeichert.</p>')
+
+    for phase in report.phases:
+        body.append(
+            f'<h2>{_e(phase.title)}</h2><p class="muted">{phase.duration_s:g} s · '
+            f"{phase.sweeps} Durchläufe · {len(phase.channels)} Messkanäle</p>"
+        )
+        if phase.warnings:
+            body.append(f'<div class="warning">{_list(phase.warnings, ordered=False)}</div>')
+        phase_rows: list[str] = []
+        for name, stats in phase.channels.items():
+            if stats.get("avg") is None:
+                values = ", ".join(map(str, stats.get("values") or [stats.get("last")]))
+                phase_rows.append(
+                    f'<tr><td>{_e(label_for(name))}</td><td colspan="3">{_e(values)}</td><td></td></tr>'
+                )
+                continue
+            phase_rows.append(
+                f'<tr><td>{_e(label_for(name))}</td><td class="num">{_num(stats.get("min"))}</td>'
+                f'<td class="num">{_num(stats.get("avg"))}</td>'
+                f'<td class="num">{_num(stats.get("max"))}</td><td>{_e(stats.get("unit") or "")}</td></tr>'
+            )
+        body.append(
+            '<div class="scroll"><table><tr><th>Sensor</th><th>Min</th><th>Ø</th><th>Max</th>'
+            f"<th>Einheit</th></tr>{''.join(phase_rows)}</table></div>"
+        )
+
+    body.append(
+        '<footer class="muted">Erstellt mit open-mechanic (MIT, basiert auf speed785/open-mechanic). '
+        "Nur lesende OBD-II-Auslesung.</footer>"
+    )
+    return (
+        '<!doctype html><html lang="de"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        f"<title>Diagnosebericht {_e(title)}</title><style>{CSS}</style></head>"
+        f"<body><main>{''.join(body)}</main></body></html>\n"
+    )

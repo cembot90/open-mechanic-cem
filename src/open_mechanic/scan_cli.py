@@ -53,6 +53,7 @@ from open_mechanic.fullscan import (
 )
 from open_mechanic.local_store import VehicleProfile
 from open_mechanic.pid_packs import load_packs
+from open_mechanic.report_html import render_report
 from open_mechanic.sensors import Reading, discover_sensors, label_for
 
 SEVERITY_DE: dict[str, tuple[str, str]] = {
@@ -106,6 +107,11 @@ def add_scan_parsers(subparsers: Any, add_connection_args: Any) -> None:
     )
 
     subparsers.add_parser("scans", help="Gespeicherte Scans auflisten")
+
+    report = subparsers.add_parser("report", help="HTML-Bericht eines Scans (für die Werkstatt)")
+    report.add_argument("--file", type=Path, default=None, help="Scan-Datei (Standard: letzter)")
+    report.add_argument("--out", type=Path, default=None, help="Ziel-HTML")
+    report.add_argument("--open", action="store_true", help="Bericht danach im Browser öffnen")
 
     compare = subparsers.add_parser("compare", help="Zwei Scans vergleichen (Trend/Verschleiß)")
     compare.add_argument(
@@ -349,7 +355,7 @@ def show_diagnosis(console: Console, diagnosis: ScanDiagnosis, report: ScanRepor
             assessment = row.get("assessment", "")
             table.add_row(
                 label_for(row.get("sensor", "")),
-                row.get("phase", ""),
+                PHASES[row["phase"]].title if row.get("phase") in PHASES else row.get("phase", ""),
                 row.get("observation", ""),
                 f"[{ASSESSMENT_STYLE.get(assessment, 'white')}]{assessment}[/]",
             )
@@ -508,4 +514,23 @@ def run_compare(args: argparse.Namespace, console: Console) -> int:
         console.print("[green]Keine nennenswerten Veränderungen (alle unter 10 %).[/green]")
     else:
         console.print(table)
+    return 0
+
+
+def run_report(args: argparse.Namespace, console: Console) -> int:
+    path = _resolve_scan_path(getattr(args, "file", None), console)
+    if path is None:
+        return 1
+    try:
+        report = load_scan(path)
+    except ScanFileError as exc:
+        console.print(f"[red]{exc}[/red]")
+        return 1
+    out = getattr(args, "out", None) or path.with_suffix(".html")
+    out.write_text(render_report(report), encoding="utf-8")
+    console.print(f"[green]Bericht geschrieben:[/green] {out}")
+    if getattr(args, "open", False):
+        import webbrowser
+
+        webbrowser.open(out.resolve().as_uri())
     return 0

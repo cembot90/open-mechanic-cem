@@ -34,6 +34,7 @@ from open_mechanic.scan_cli import (
     run_diagnose,
     run_export,
     run_list_scans,
+    run_report,
     run_scan,
 )
 
@@ -209,6 +210,8 @@ def main(argv: list[str] | None = None) -> int:
         return run_export(args, console)
     if args.command == "compare":
         return run_compare(args, console)
+    if args.command == "report":
+        return run_report(args, console)
 
     return run_direct_tool(args.command, args, console)
 
