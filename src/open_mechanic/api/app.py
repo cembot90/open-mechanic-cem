@@ -40,6 +40,7 @@ def create_app(
     api_service = service or DiagnosticAPIService()
     session = control or ControlSession()
     session.lan_url = lan_url
+    app.state.session = session
 
     @app.middleware("http")
     async def local_only(request: Request, call_next: Any) -> Response:

@@ -914,7 +914,11 @@ def run_serve(args: argparse.Namespace, console: Console, runner: Any = None) ->
 
         webbrowser.open(url)
     app = create_app(lan_token=token, lan_url=lan_url)
-    (runner or uvicorn.run)(app, host=host, port=port, log_level="warning")
+    app.state.session.start_background()
+    try:
+        (runner or uvicorn.run)(app, host=host, port=port, log_level="warning")
+    finally:
+        app.state.session.stop_background()
     return 0
 
 

@@ -205,6 +205,7 @@ footer { color: var(--muted); font-size: 12px; padding: 20px 0 40px; border-top:
       <span class="pill" id="api-pill"></span>
       <span class="pill" id="maint-pill" hidden style="cursor:pointer"></span>
       <span class="pill" id="regen-pill" hidden style="cursor:pointer"></span>
+      <span class="pill" id="auto-pill" hidden>⏺ Automatik</span>
     </div>
     <div class="hero-row">
       <label class="sr" for="vehicle-select">Fahrzeug</label>
@@ -361,6 +362,11 @@ footer { color: var(--muted); font-size: 12px; padding: 20px 0 40px; border-top:
       <p class="muted small" id="lan-text">Starte das Cockpit mit <code>open-mechanic serve --lan</code>, dann erscheint hier ein Link mit Zugangscode für dein Handy (beide Geräte im selben WLAN, z. B. dem des OBD-Dongles). Nur in vertrauenswürdigen WLANs nutzen.</p>
       <p id="lan-url" style="word-break:break-all;font-weight:700"></p>
     </div>
+    <h2>Automatik</h2>
+    <div class="card">
+      <label style="display:flex;gap:10px;align-items:center;margin:0;font-size:15px;color:var(--fg)"><input type="checkbox" id="auto-toggle" style="width:auto"> Fahrt-Logger automatisch (ohne Knopfdruck)</label>
+      <p class="small muted" id="auto-text">Solange das Cockpit läuft, verbindet sich open-mechanic selbst mit dem zuletzt genutzten Adapter (bzw. sucht einen) und startet die Aufzeichnung, sobald der Motor läuft. Nur lesend. Dazu Start-Mac.command/Start-Windows.bat laufen lassen (z. B. beim Anmelden automatisch starten).</p>
+    </div>
     <h2>KI-Kosten</h2>
     <div class="card" id="usage-card">
       <div class="grid g-tiles" id="usage-tiles"></div>
@@ -503,6 +509,7 @@ function renderStatus(s) {
   const mp = $("#maint-pill"); mp.hidden = !s.maintenance_due;
   mp.textContent = `🔧 ${s.maintenance_due} Wartung${s.maintenance_due === 1 ? "" : "en"} fällig`;
   mp.onclick = () => show("logbook");
+  $("#auto-pill").hidden = !(s.auto && s.auto.enabled);
   const rp = $("#regen-pill"), fc = s.regen_forecast; rp.hidden = !(fc && fc.level === "soon" && !(s.drive && s.drive.regen && s.drive.regen.active));
   if (!rp.hidden) { rp.textContent = fc.km_left <= 0 ? "🔥 Regeneration steht an" : `🔥 Regeneration in ~${fmt(fc.km_left)} km`; rp.title = fc.text; rp.onclick = () => show("dpf"); }
   $("#api-pill").textContent = s.api_key ? `Claude bereit · ${s.model}` : "Claude: API-Schlüssel fehlt";
@@ -898,6 +905,10 @@ $("#log-form").addEventListener("submit", async (e) => {
   } catch (err) { $("#log-msg").className = "msg err"; $("#log-msg").textContent = err.message; }
 });
 
+$("#auto-toggle").addEventListener("change", async (e) => {
+  try { await api("/api/control/auto", { enabled: e.target.checked }); toast(e.target.checked ? "Automatik an." : "Automatik aus."); refresh(); } catch (err) { toast(err.message); e.target.checked = !e.target.checked; }
+});
+
 /* ---------- usage ---------- */
 const usd = (v) => "$" + v.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 async function loadUsage() {
@@ -924,6 +935,7 @@ async function loadEstimate(file) {
 /* ---------- settings ---------- */
 async function loadSettings() {
   loadUsage();
+  try { const a = await api("/api/control/auto"); $("#auto-toggle").checked = a.enabled; $("#auto-text").dataset.port = a.port || ""; } catch (_) {}
   const p = STATUS && STATUS.profile;
   if (p) { $("#p-year").value = p.year; $("#p-make").value = p.make; $("#p-model").value = p.model; $("#p-km").value = p.mileage ?? ""; }
   $("#vin-note").textContent = STATUS && STATUS.send_full_vin

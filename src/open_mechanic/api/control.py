@@ -8,6 +8,7 @@ report progress through ``session.job``, which the browser polls.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import threading
 import time
@@ -20,6 +21,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
+from open_mechanic import autolog
 from open_mechanic.connection import OBDConnection, probe_wifi_adapters, scan_ports
 from open_mechanic.dtc import DTCReader
 from open_mechanic.dtc_history import record_codes, summarize
@@ -119,6 +121,9 @@ class ControlSession:
         self.drive: dict[str, Any] | None = None
         self.last_trip: dict[str, Any] | None = None
         self._forecast_cache: tuple[Any, dict[str, Any]] | None = None
+        self.auto_last_try = -1e9
+        self.auto_misses = 0
+        self.bg_running = False
         self.job: dict[str, Any] = {"kind": None, "running": False}
 
     # --- helpers ------------------------------------------------------------------------
@@ -161,12 +166,41 @@ class ControlSession:
                     )
                     return
                 self.connection = connection
+                autolog.save_settings(port=connection.get_port())
                 self.message = "Suche alle unterstützten Sensoren..."
                 self.sensors = discover_sensors(connection.get_connection(), load_packs())
             self.state = "connected"
             self.message = f"{len(self.sensors)} Sensoren gefunden"
 
         self._start("connect", work)
+
+    def drop_connection(self, message: str) -> None:
+        """The adapter vanished: forget the connection without raising."""
+        with self.lock:
+            if self.connection is not None:
+                with contextlib.suppress(Exception):  # the link is gone anyway
+                    self.connection.disconnect()
+            self.connection, self.sensors, self.scan = None, [], None
+            self.state, self.message = "disconnected", message
+
+    def start_background(self, interval: float = 3.0) -> None:
+        """Background checks (auto logger). Started by ``open-mechanic serve`` only."""
+        if self.bg_running:
+            return
+        self.bg_running = True
+
+        def loop() -> None:
+            while self.bg_running:
+                try:
+                    autolog.tick(self, time.time())
+                except Exception as exc:  # never let the watcher thread die
+                    self.message = f"Automatik: {exc}"
+                time.sleep(interval)
+
+        self.loop_runner(loop)
+
+    def stop_background(self) -> None:
+        self.bg_running = False
 
     def disconnect(self) -> None:
         if self.drive is not None:
@@ -206,6 +240,7 @@ class ControlSession:
             "month_usd": _month_usd(),
             "drive": self.drive_status(),
             "regen_forecast": self.forecast(),
+            "auto": autolog.load_settings(),
             "last_trip": self.last_trip,
             "phases": [
                 {
@@ -532,6 +567,10 @@ class MaintenanceRequest(BaseModel):
     intervals: list[IntervalModel] = Field(max_length=50)
 
 
+class AutoRequest(BaseModel):
+    enabled: bool
+
+
 class LimitRequest(BaseModel):
     monthly_usd: float | None = Field(default=None, ge=0, le=100000)
 
@@ -566,6 +605,14 @@ def build_router(session: ControlSession) -> APIRouter:
         if request.client is not None and request.client.host not in LOOPBACK_CLIENTS:
             raise HTTPException(status_code=403, detail="Nur am Rechner selbst sichtbar")
         return {"url": session.lan_url}
+
+    @router.get("/auto")
+    def auto_get() -> dict[str, Any]:
+        return autolog.load_settings()
+
+    @router.post("/auto")
+    def auto_set(request: AutoRequest) -> dict[str, Any]:
+        return autolog.save_settings(enabled=request.enabled)
 
     @router.get("/adapters")
     def adapters() -> dict[str, Any]:
