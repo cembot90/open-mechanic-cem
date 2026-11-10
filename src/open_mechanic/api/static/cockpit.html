@@ -163,6 +163,8 @@ th { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spa
 .msg-a { align-self: flex-start; background: var(--card2); border: 1px solid var(--line); border-bottom-left-radius: 4px; }
 .msg-a.pending { color: var(--muted); font-style: italic; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+.veh-select { width: auto; min-width: 220px; background: rgba(255,255,255,.1); color: #fff; border-color: rgba(255,255,255,.25); }
+.veh-select option { color: #111; }
 .code { font-weight: 800; color: var(--red2); font-variant-numeric: tabular-nums; }
 .toast { position: fixed; right: 16px; bottom: 16px; max-width: 360px; padding: 12px 16px; border-radius: 12px; background: var(--card);
   border: 1px solid var(--line); border-left: 4px solid var(--red); box-shadow: 0 10px 30px rgba(0,0,0,.35); display: none; z-index: 20; }
@@ -202,6 +204,11 @@ footer { color: var(--muted); font-size: 12px; padding: 20px 0 40px; border-top:
       <span class="pill" id="sensor-pill" hidden></span>
       <span class="pill" id="api-pill"></span>
       <span class="pill" id="maint-pill" hidden style="cursor:pointer"></span>
+    </div>
+    <div class="hero-row">
+      <label class="sr" for="vehicle-select">Fahrzeug</label>
+      <select id="vehicle-select" class="veh-select" aria-label="Fahrzeug wählen"></select>
+      <button class="btn btn-ghost btn-small" id="vehicle-add" type="button">+ Fahrzeug</button>
     </div>
     <div class="hero-row">
       <button class="btn btn-red" id="hero-connect">Verbinden</button>
@@ -544,6 +551,25 @@ async function refresh() {
   } else { updateGauges({}); $("#live-src").textContent = ""; }
 }
 
+/* ---------- vehicles ---------- */
+let VEH_KEY = "";
+async function loadVehicles() {
+  try {
+    const list = await api("/api/control/vehicles"); const key = JSON.stringify(list);
+    if (key === VEH_KEY) return; VEH_KEY = key;
+    const sel = $("#vehicle-select"); sel.textContent = "";
+    for (const v of list) sel.append(el("option", { value: v.id, selected: v.active, text: v.label }));
+    $("#vehicle-select").hidden = false;
+  } catch (_) {}
+}
+async function vehicleAction(path, body) {
+  try { await api("/api/control/vehicles/" + path, body); VEH_KEY = ""; LOADED = {}; await loadVehicles(); await refresh(); show(VIEW); toast("Fahrzeug gewechselt."); }
+  catch (e) { toast(e.message); await loadVehicles(); }
+}
+let LOADED = {};
+$("#vehicle-select").addEventListener("change", (e) => vehicleAction("switch", { id: e.target.value }));
+$("#vehicle-add").onclick = () => { const name = prompt("Name des neuen Fahrzeugs (z. B. „Familien-Auto“):"); if (name && name.trim()) vehicleAction("add", { name: name.trim() }); };
+
 /* ---------- connect ---------- */
 async function connect() {
   try { renderStatus(await api("/api/control/connect", { port: $("#port").value.trim() || null })); } catch (e) { toast(e.message); }
@@ -856,6 +882,7 @@ $("#profile-form").addEventListener("submit", async (e) => {
 
 /* ---------- boot ---------- */
 buildGauges();
+loadVehicles();
 refresh();
 setInterval(refresh, 1000);
 setInterval(() => { if (VIEW === "scan") updateWarm(); }, 5000);

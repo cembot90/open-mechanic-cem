@@ -137,6 +137,12 @@ def add_scan_parsers(subparsers: Any, add_connection_args: Any) -> None:
 
     subparsers.add_parser("service", help="Wartungs-Erinnerungen anzeigen")
 
+    vehicles = subparsers.add_parser("vehicles", help="Mehrere Fahrzeuge verwalten")
+    vehicles.add_argument(
+        "action", nargs="?", choices=["list", "add", "use", "delete"], default="list"
+    )
+    vehicles.add_argument("name", nargs="?", default=None, help="Name (add) bzw. ID (use/delete)")
+
     drive = subparsers.add_parser("drive", help="Fahrt-Logger mit DPF-Regenerations-Wächter")
     add_connection_args(drive)
     drive.add_argument("--interval", type=float, default=2.0, help="Sekunden zwischen Messungen")
@@ -1107,4 +1113,38 @@ def run_regen(console: Console) -> int:
             f"  [{style}]{event.get('started_at', '')[:16].replace('T', ' ')} · "
             f"{float(event.get('duration_s') or 0) / 60:.1f} min · {event.get('reason')}[/]"
         )
+    return 0
+
+
+def run_vehicles(args: argparse.Namespace, console: Console) -> int:
+    from open_mechanic import vehicles
+
+    action, name = getattr(args, "action", "list"), getattr(args, "name", None)
+    try:
+        if action == "add":
+            if not name:
+                raise vehicles.VehicleError(
+                    'Name fehlt, z. B.: open-mechanic vehicles add "Familien-Auto"'
+                )
+            console.print(f"[green]Neues Fahrzeug angelegt und aktiviert:[/green] {name}")
+            vehicles.add_vehicle(name)
+        elif action in {"use", "delete"}:
+            if not name:
+                raise vehicles.VehicleError("ID fehlt - siehe: open-mechanic vehicles")
+            if action == "use":
+                vehicles.switch_vehicle(name)
+                console.print(f"[green]Aktives Fahrzeug:[/green] {name}")
+            else:
+                vehicles.delete_vehicle(name)
+                console.print(f"[green]Gelöscht:[/green] {name}")
+    except vehicles.VehicleError as exc:
+        console.print(f"[red]{rich_escape(str(exc))}[/red]")
+        return 1
+    table = Table(title="Fahrzeuge", border_style="dim")
+    table.add_column("ID", style="bold")
+    table.add_column("Fahrzeug")
+    table.add_column("")
+    for item in vehicles.list_vehicles():
+        table.add_row(item["id"], item["label"], "[green]aktiv[/green]" if item["active"] else "")
+    console.print(table)
     return 0

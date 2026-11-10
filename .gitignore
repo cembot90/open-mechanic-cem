@@ -46,6 +46,7 @@ Thumbs.db
 
 # Project-specific
 local_data/
+local_vehicles/
 data/sessions.db
 data/*.db
 *.log

@@ -33,6 +33,7 @@ from open_mechanic.logbook import add_entry, load_logbook
 from open_mechanic.pid_packs import load_packs
 from open_mechanic.sensors import SensorDef, discover_sensors, label_for, read_all
 from open_mechanic.settings import load_settings
+from open_mechanic.vehicles import active_vehicle_id
 
 GAUGE_SENSORS: tuple[str, ...] = (
     "RPM",
@@ -193,6 +194,7 @@ class ControlSession:
             "model": load_settings().model,
             "send_full_vin": load_settings().send_full_vin,
             "maintenance_due": _maintenance_due(),
+            "vehicle_id": active_vehicle_id(),
             "drive": self.drive_status(),
             "last_trip": self.last_trip,
             "phases": [
@@ -310,6 +312,26 @@ class ControlSession:
         self.last_scan_file = path.name
         self.scan = None
         return path.name
+
+    # --- vehicles ---------------------------------------------------------------------------
+    def change_vehicle(self, action: str, argument: str) -> list[dict[str, Any]]:
+        from open_mechanic import vehicles
+
+        self._ensure_idle()
+        if self.scan is not None:
+            raise HTTPException(status_code=409, detail="Erst den laufenden Scan abschließen")
+        try:
+            if action == "add":
+                vehicles.add_vehicle(argument)
+            elif action == "switch":
+                vehicles.switch_vehicle(argument)
+            else:
+                vehicles.delete_vehicle(argument)
+        except vehicles.VehicleError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if action != "delete":
+            self.last_scan_file, self.last_trip, self.battery = None, None, {}
+        return vehicles.list_vehicles()
 
     # --- drive logger / DPF regeneration watch --------------------------------------------
     def start_drive(self) -> None:
@@ -476,6 +498,14 @@ class MaintenanceRequest(BaseModel):
     intervals: list[IntervalModel] = Field(max_length=50)
 
 
+class VehicleNameRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+
+
+class VehicleIdRequest(BaseModel):
+    id: str = Field(min_length=1, max_length=80)
+
+
 class LogbookRequest(BaseModel):
     text: str = Field(min_length=1, max_length=300)
     km: int | None = Field(default=None, ge=0)
@@ -578,6 +608,24 @@ def build_router(session: ControlSession) -> APIRouter:
                 detail="Kein API-Schlüssel: ANTHROPIC_API_KEY in der .env eintragen",
             ) from exc
         return {"answer": answer, "file": path.name if path else None}
+
+    @router.get("/vehicles")
+    def vehicles_list() -> list[dict[str, Any]]:
+        from open_mechanic.vehicles import list_vehicles
+
+        return list_vehicles()
+
+    @router.post("/vehicles/add")
+    def vehicles_add(request: VehicleNameRequest) -> list[dict[str, Any]]:
+        return session.change_vehicle("add", request.name)
+
+    @router.post("/vehicles/switch")
+    def vehicles_switch(request: VehicleIdRequest) -> list[dict[str, Any]]:
+        return session.change_vehicle("switch", request.id)
+
+    @router.post("/vehicles/delete")
+    def vehicles_delete(request: VehicleIdRequest) -> list[dict[str, Any]]:
+        return session.change_vehicle("delete", request.id)
 
     @router.get("/profile")
     def get_profile() -> dict[str, Any] | None:

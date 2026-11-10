@@ -47,6 +47,7 @@ from open_mechanic.scan_cli import (
     run_scan,
     run_serve,
     run_service,
+    run_vehicles,
 )
 
 VERSION = "0.1.0"
@@ -231,6 +232,8 @@ def main(argv: list[str] | None = None) -> int:
         return run_regen(console)
     if args.command == "battery":
         return run_battery(args, console)
+    if args.command == "vehicles":
+        return run_vehicles(args, console)
     if args.command == "service":
         return run_service(console)
     if args.command == "backup":
