@@ -37,6 +37,7 @@ from open_mechanic.scan_cli import (
     run_compare,
     run_diagnose,
     run_drive,
+    run_dtc_history,
     run_export,
     run_list_scans,
     run_logbook,
@@ -234,6 +235,8 @@ def main(argv: list[str] | None = None) -> int:
         return run_battery(args, console)
     if args.command == "vehicles":
         return run_vehicles(args, console)
+    if args.command == "dtc-history":
+        return run_dtc_history(console)
     if args.command == "service":
         return run_service(console)
     if args.command == "backup":

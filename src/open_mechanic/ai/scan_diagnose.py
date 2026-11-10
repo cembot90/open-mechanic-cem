@@ -20,6 +20,7 @@ import anthropic
 
 from open_mechanic.battery import format_battery_for_prompt
 from open_mechanic.battery import load_history as load_battery_history
+from open_mechanic.dtc_history import format_history_for_prompt, summarize
 from open_mechanic.fullscan import ScanReport
 from open_mechanic.logbook import format_logbook_for_prompt, load_logbook
 from open_mechanic.maintenance import format_maintenance_for_prompt, maintenance_overview
@@ -285,6 +286,10 @@ def format_scan_for_prompt(report: ScanReport, settings: Settings, trend: str | 
     logbook = format_logbook_for_prompt(load_logbook())
     if logbook:
         lines.append(logbook)
+        lines.append("")
+    history = format_history_for_prompt(summarize())
+    if history:
+        lines.append(history)
         lines.append("")
     regen = format_regen_for_prompt(regen_stats())
     if regen:

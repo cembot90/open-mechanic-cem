@@ -40,7 +40,9 @@ from open_mechanic.compare import (
 )
 from open_mechanic.connection import OBDConnection
 from open_mechanic.dtc import DTCReader
+from open_mechanic.dtc_history import record_codes, summarize
 from open_mechanic.dtc_texts import german_text, load_dtc_texts, remember_dtc_texts
+from open_mechanic.extended_pids import EXTENDED_BY_PID
 from open_mechanic.fullscan import (
     DEFAULT_PHASES,
     PHASES,
@@ -136,6 +138,9 @@ def add_scan_parsers(subparsers: Any, add_connection_args: Any) -> None:
     pid_test.add_argument("--formula", default=None, help="Formel testen, z. B. (A*256+B)/100")
 
     subparsers.add_parser("service", help="Wartungs-Erinnerungen anzeigen")
+    subparsers.add_parser(
+        "dtc-history", help="Fehlercode-Verlauf: wann aufgetaucht, verschwunden, wiedergekommen"
+    )
 
     vehicles = subparsers.add_parser("vehicles", help="Mehrere Fahrzeuge verwalten")
     vehicles.add_argument(
@@ -232,6 +237,17 @@ def _live_text(phase_title: str, sweep: int, readings: dict[str, Reading]) -> Te
     return text
 
 
+def _odometer_km(raw: Any) -> int | None:
+    try:
+        response = raw.query(EXTENDED_BY_PID[0xA6], force=True)
+    except Exception:
+        return None
+    if response is None or response.is_null():
+        return None
+    value = getattr(response.value, "magnitude", response.value)
+    return int(value) if isinstance(value, int | float) else None
+
+
 def build_scan_report(
     connection: OBDConnection,
     raw: Any,
@@ -247,6 +263,7 @@ def build_scan_report(
     )
 
     dtcs = DTCReader(connection).get_dtcs()
+    record_codes([asdict(d) for d in dtcs], _odometer_km(raw))
     status_cmd = getattr(obd.commands, "STATUS", None)
     readiness = _readiness_rows(raw, "STATUS", status_cmd) if status_cmd is not None else []
     freeze_frame = _query_named_commands(raw, FREEZE_FRAME_COMMANDS)
@@ -1146,5 +1163,31 @@ def run_vehicles(args: argparse.Namespace, console: Console) -> int:
     table.add_column("")
     for item in vehicles.list_vehicles():
         table.add_row(item["id"], item["label"], "[green]aktiv[/green]" if item["active"] else "")
+    console.print(table)
+    return 0
+
+
+def run_dtc_history(console: Console) -> int:
+    rows = summarize()
+    if not rows:
+        console.print(
+            "[yellow]Noch keine Auslesungen gespeichert.[/yellow] [dim]Jeder Scan und jedes Fehlercodes-Lesen im Cockpit wird festgehalten.[/dim]"
+        )
+        return 0
+    texts = load_dtc_texts()
+    table = Table(title="Fehlercode-Verlauf", border_style="dim")
+    for column in ("Code", "Bedeutung", "Erstmals", "Zuletzt", "Wiedergekommen", "Status"):
+        table.add_column(column)
+    for row in rows:
+        table.add_row(
+            row["code"],
+            german_text(row["code"], "", texts) or "",
+            str(row["first_seen"])[:10],
+            str(row["last_seen"])[:10],
+            f"{row['returned']}x" if row["returned"] else "-",
+            "[red]aktiv[/red]"
+            if row["active"]
+            else f"[green]weg seit {str(row['last_end'])[:10]}[/green]",
+        )
     console.print(table)
     return 0

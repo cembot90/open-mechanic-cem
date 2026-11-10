@@ -322,6 +322,8 @@ footer { color: var(--muted); font-size: 12px; padding: 20px 0 40px; border-top:
       </div>
       <div class="msg" id="int-msg"></div>
     </details>
+    <h2>Fehlercode-Verlauf <span class="tag">alle Auslesungen</span></h2>
+    <div id="dtc-hist"></div>
     <h2>Wartungs-Logbuch</h2>
     <div class="card">
       <form id="log-form" class="row">
@@ -841,7 +843,19 @@ $("#int-save").onclick = async () => {
 };
 
 /* ---------- logbook ---------- */
+async function loadDtcHistory() {
+  const box = $("#dtc-hist");
+  try {
+    const rows = await api("/api/control/dtc-history"); box.textContent = "";
+    if (!rows.length) { box.append(el("div", { class: "empty", text: "Noch keine Auslesungen. Jeder Scan und jedes „Fehlercodes lesen“ wird hier festgehalten." })); return; }
+    box.append(el("div", { class: "card scroll" }, el("table", {}, el("tr", {}, ["Code", "Bedeutung", "Erstmals", "Zuletzt gesehen", "Wiedergekommen", "Status"].map((h) => el("th", { text: h }))),
+      rows.map((r) => el("tr", {}, el("td", {}, el("span", { class: "code", text: r.code })), el("td", { text: r.meaning || "" }), el("td", { text: r.first_seen.slice(0, 10) }), el("td", { text: r.last_seen.slice(0, 10) }),
+        el("td", { text: r.returned ? r.returned + "×" : "–" }),
+        el("td", {}, el("span", { class: "badge " + (r.active ? "sev-critical" : "sev-info"), text: r.active ? "aktiv" : "weg seit " + (r.last_end || "").slice(0, 10) })))))));
+  } catch (e) { box.textContent = e.message; }
+}
 async function loadLogbook() {
+  loadDtcHistory();
   loadMaintenance();
   const box = $("#logbook");
   try {

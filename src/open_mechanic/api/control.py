@@ -22,6 +22,7 @@ from pydantic import BaseModel, Field
 
 from open_mechanic.connection import OBDConnection, probe_wifi_adapters, scan_ports
 from open_mechanic.dtc import DTCReader
+from open_mechanic.dtc_history import record_codes, summarize
 from open_mechanic.dtc_texts import german_text, load_dtc_texts
 from open_mechanic.fullscan import PHASES, ScanReport, run_phase, save_scan
 from open_mechanic.local_store import (
@@ -238,6 +239,7 @@ class ControlSession:
         assert self.connection is not None
         with self.lock:
             dtcs = DTCReader(self.connection).get_dtcs()
+        record_codes([asdict(d) for d in dtcs])
         texts = load_dtc_texts()
         return [asdict(dtc) | {"meaning": german_text(dtc.code, None, texts)} for dtc in dtcs]
 
@@ -608,6 +610,11 @@ def build_router(session: ControlSession) -> APIRouter:
                 detail="Kein API-Schlüssel: ANTHROPIC_API_KEY in der .env eintragen",
             ) from exc
         return {"answer": answer, "file": path.name if path else None}
+
+    @router.get("/dtc-history")
+    def dtc_history() -> list[dict[str, Any]]:
+        texts = load_dtc_texts()
+        return [row | {"meaning": german_text(row["code"], None, texts)} for row in summarize()]
 
     @router.get("/vehicles")
     def vehicles_list() -> list[dict[str, Any]]:
