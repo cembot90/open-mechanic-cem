@@ -92,6 +92,50 @@ Link mit Zugangscode. Den Link auf dem Handy öffnen – Handy und Laptop müsse
 (z. B. beide im WLAN des OBD-Dongles). Ohne Code ist das Cockpit für andere Geräte gesperrt.
 **Nur in vertrauenswürdigen WLANs nutzen**, nie in öffentlichen.
 
+#### Mehrere Fahrzeuge
+Im Cockpit oben im Hero das Fahrzeug wählen oder **„+ Fahrzeug“** anlegen. Jedes Auto hat eigene
+Scans, Logbuch, DPF-Statistik, Wartung und Sensor-Pakete. Ein Wechsel ist nur möglich, wenn kein
+Scan/keine Aufzeichnung läuft. Terminal: `open-mechanic vehicles` (`add "Name"`, `use ID`, `delete ID`).
+Benutzer-Einstellungen (KI-Kosten, Benachrichtigungen, Automatik) gelten für alle Fahrzeuge.
+
+#### Fahrt-Logger ohne Knopfdruck
+Einstellungen → **Automatik**: Solange das Cockpit läuft, verbindet sich open-mechanic selbst mit dem
+zuletzt genutzten Adapter und startet die Aufzeichnung, sobald der Motor läuft (nur lesend). Dafür
+`Start-Mac.command`/`Start-Windows.bat` laufen lassen, z. B. beim Anmelden automatisch starten.
+
+#### Regenerations-Vorhersage, Verbrauch und Fahrstil
+Bereich **DPF**: „nächste Regeneration in ~X km“ (aus dem Beladungsverlauf des Steuergeräts bzw. dem
+bisherigen Abstand; mit Angabe der Sicherheit – es bleibt eine **Schätzung**), Ø Verbrauch (nur wenn das
+Auto den Kraftstoffverbrauch meldet), Fahrstil (harte Beschleunigung/Bremsung, hohe Drehzahl,
+Leerlauf) und DPF-Schonung (Kurzstrecken, abgebrochene Regenerationen) mit Hinweisen. Bei „bald“
+erscheint oben im Cockpit ein Hinweis.
+
+#### Fehlercode-Verlauf
+**Logbuch → Fehlercode-Verlauf** (Terminal: `open-mechanic dtc-history`): pro Code erstmals gesehen,
+zuletzt gesehen, wann verschwunden und wie oft wiedergekommen – hilft bei sporadischen Fehlern. Jede
+Auslesung (Scan, „Fehlercodes lesen“) wird festgehalten.
+
+#### KI-Kosten
+Einstellungen → **KI-Kosten**: Verbrauch des Monats, Aufrufe, optionales **Monatslimit** (dann werden
+Diagnose/Fragen/Sensor-Suche blockiert). Vor jeder Diagnose steht die geschätzte Spanne. Terminal:
+`open-mechanic usage [--limit 5]`. Preise sind Listenpreise (USD); maßgeblich ist die Abrechnung in
+der Anthropic-Konsole.
+
+#### Benachrichtigungen
+Einstellungen → **Benachrichtigungen**: Hinweis auf dem Rechner (macOS/Windows/Linux) und/oder E-Mail
+bei fälligen Wartungen und abgebrochenen DPF-Regenerationen, je Meldung höchstens einmal pro Woche.
+Das E-Mail-Passwort steht nur in der `.env` (`OM_SMTP_PASSWORD`). Läuft das Cockpit nicht,
+kann `open-mechanic remind` per Aufgabenplanung/cron/launchd aufgerufen werden
+(`open-mechanic remind --test` sendet eine Testnachricht). *Windows-Hinweise sind ungetestet.*
+
+#### Sensor-Suche mit Claude
+Einstellungen → **Sensor-Suche**: Fahrzeug genau (mit Motorcode) eintragen → „Vorschläge holen“ →
+„Am Auto testen“ → plausible Werte auswählen → speichern. Claude kennt nicht jedes Auto und kann sich
+irren, deshalb sind die Vorschläge **ungeprüft**: open-mechanic prüft jede Antwort am Auto (Identifier
+wird zurückgemeldet, Formel rechnet, Wert im plausiblen Bereich) – ob der Wert *inhaltlich* stimmt,
+solltest du mit einer zweiten Quelle (z. B. deiner bisherigen OBD-App) vergleichen. Gesendet werden
+ausschließlich lesende Anfragen (Dienst 0x22).
+
 #### Datenschutz & Backup
 - An Claude geht die VIN standardmäßig **nur gekürzt** (Hersteller/Modell/Werk, ohne Seriennummer).
   Komplett senden: `OM_SEND_FULL_VIN=true` in der `.env`.
