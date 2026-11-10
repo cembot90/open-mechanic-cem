@@ -39,6 +39,16 @@ ol, ul { margin: 4px 0; padding-left: 18px; }
 .toolbar { max-width: 210mm; margin: 16px auto 0; display: flex; gap: 8px; justify-content: flex-end; }
 .toolbar button { background: var(--red); color: #fff; border: 0; border-radius: 8px; padding: 9px 16px; font-weight: 700; cursor: pointer; }
 footer { margin-top: 18px; font-size: 10.5px; color: var(--muted); border-top: 1px solid var(--line); padding-top: 8px; }
+@media (max-width: 640px) {
+  body { font-size: 14px; }
+  .page { margin: 0; padding: 20px 16px; box-shadow: none; }
+  header { flex-direction: column; align-items: flex-start; gap: 8px; }
+  header .meta { text-align: left; }
+  header h1 { font-size: 21px; }
+  .grid { grid-template-columns: 1fr; }
+  .toolbar { margin: 12px 16px 0; }
+  table { display: block; overflow-x: auto; }
+}
 @media print { body { background: #fff; } .page { box-shadow: none; margin: 0; max-width: none; padding: 0; } .toolbar { display: none; } h2, table, .box { break-inside: avoid; } }
 @page { size: A4; margin: 14mm; }
 """
