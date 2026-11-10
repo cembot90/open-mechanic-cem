@@ -362,6 +362,24 @@ footer { color: var(--muted); font-size: 12px; padding: 20px 0 40px; border-top:
       <p class="muted small" id="lan-text">Starte das Cockpit mit <code>open-mechanic serve --lan</code>, dann erscheint hier ein Link mit Zugangscode für dein Handy (beide Geräte im selben WLAN, z. B. dem des OBD-Dongles). Nur in vertrauenswürdigen WLANs nutzen.</p>
       <p id="lan-url" style="word-break:break-all;font-weight:700"></p>
     </div>
+    <h2>Sensor-Suche <span class="tag">herstellerspezifische Werte</span></h2>
+    <div class="card" id="search-card">
+      <p class="small muted">Claude schlägt für dein Auto Werte vor (z. B. DPF-Rußmasse), open-mechanic <strong>testet sie am Auto</strong> und behält nur plausible. <strong>Die Vorschläge sind ungeprüft</strong> – Claude kann sich irren oder dein Auto nicht kennen. Es werden ausschließlich lesende Anfragen gesendet.</p>
+      <div class="row">
+        <div style="flex:2 1 280px"><label for="s-vehicle">Fahrzeug genau (mit Motor/Motorcode)</label><input id="s-vehicle" maxlength="200" placeholder="z. B. 2016 VW Passat B8 2.0 TDI 150 PS (CRLB)"></div>
+        <div style="flex:2 1 280px"><label for="s-goals">Gewünschte Werte</label><input id="s-goals" maxlength="300" value="DPF-Rußmasse, Ascheladung, km seit letzter Regeneration, Regenerationsstatus"></div>
+      </div>
+      <div class="row" style="margin-top:10px">
+        <div style="flex:0 0 auto"><button class="btn btn-red btn-small" id="s-suggest" type="button">Vorschläge holen</button></div>
+        <div style="flex:0 0 auto"><button class="btn btn-ghost btn-small" id="s-probe" type="button">Am Auto testen</button></div>
+      </div>
+      <div class="msg small muted" id="s-msg"></div>
+      <div id="s-table"></div>
+      <div class="row" id="s-save-row" hidden style="margin-top:10px">
+        <div><label for="s-pack">Name des Sensor-Pakets</label><input id="s-pack" value="Sensor-Suche" maxlength="60"></div>
+        <div style="flex:0 0 auto"><button class="btn btn-red btn-small" id="s-save" type="button">Ausgewählte speichern</button></div>
+      </div>
+    </div>
     <h2>Benachrichtigungen</h2>
     <div class="card">
       <p class="small muted">Erinnerungen an fällige Wartungen und abgebrochene DPF-Regenerationen – auch wenn das Cockpit nicht im Vordergrund ist (das Cockpit-Fenster/Programm muss laufen). Jede Meldung höchstens einmal pro Woche.</p>
@@ -947,6 +965,47 @@ $("#auto-toggle").addEventListener("change", async (e) => {
   try { await api("/api/control/auto", { enabled: e.target.checked }); toast(e.target.checked ? "Automatik an." : "Automatik aus."); refresh(); } catch (err) { toast(err.message); e.target.checked = !e.target.checked; }
 });
 
+/* ---------- sensor search ---------- */
+async function loadSearch() {
+  try {
+    const s = await api("/api/control/sensorsearch"); const box = $("#s-table"); box.textContent = "";
+    if (!$("#s-vehicle").value && STATUS && STATUS.profile) $("#s-vehicle").value = `${STATUS.profile.year} ${STATUS.profile.make} ${STATUS.profile.model}`;
+    if (!s.candidates.length) { $("#s-save-row").hidden = true; if (s.rejected && s.rejected.length) box.append(el("p", { class: "small muted", text: "Verworfen: " + s.rejected.join("; ") })); return; }
+    const COL = { plausibel: "sev-info", unplausibel: "sev-warning", "keine Antwort": "muted", Formelfehler: "sev-critical" };
+    const rows = s.candidates.map((c) => { const r = s.results[c.name];
+      return el("tr", {}, el("td", {}, el("input", { type: "checkbox", class: "s-pick", value: c.name, style: "width:auto", checked: r && r.status === "plausibel", disabled: !r })),
+        el("td", {}, el("strong", { text: c.label }), el("div", { class: "small muted", text: c.name })),
+        el("td", { text: `${c.header} · 22 ${c.pid}` }), el("td", { text: c.formula }), el("td", { text: c.unit || "" }), el("td", { text: c.confidence }),
+        el("td", {}, r ? el("span", { class: COL[r.status] || "", text: r.status + (r.value !== null ? ` (${fmt(r.value, 2)} ${c.unit || ""})` : "") }) : el("span", { class: "muted", text: "noch nicht getestet" }),
+          c.note ? el("div", { class: "small muted", text: c.note }) : null)); });
+    box.append(el("div", { class: "scroll" }, el("table", {}, el("tr", {}, ["", "Wert", "Anfrage", "Formel", "Einheit", "Sicherheit", "Test am Auto"].map((h) => el("th", { text: h }))), rows)));
+    if (s.caveats.length) box.append(el("ul", { class: "small muted" }, s.caveats.map((c) => el("li", { text: c }))));
+    if (s.rejected && s.rejected.length) box.append(el("p", { class: "small muted", text: "Verworfen: " + s.rejected.join("; ") }));
+    $("#s-save-row").hidden = !Object.keys(s.results).length;
+  } catch (e) { $("#s-msg").textContent = e.message; }
+}
+async function pollSearch() {
+  for (let i = 0; i < 180; i++) {
+    await new Promise((r) => setTimeout(r, 1000)); await refresh();
+    const j = STATUS.job;
+    if (!(j && j.running)) { $("#s-msg").className = "msg small " + (j && j.error ? "err" : "ok"); $("#s-msg").textContent = j && j.error ? j.error : "Fertig."; break; }
+  }
+  loadSearch();
+}
+$("#s-suggest").onclick = async () => {
+  try { $("#s-msg").className = "msg small muted"; $("#s-msg").textContent = "Claude sucht… (meist 20–60 s)"; renderStatus(await api("/api/control/sensorsearch/suggest", { vehicle: $("#s-vehicle").value.trim(), goals: $("#s-goals").value.trim() })); pollSearch(); }
+  catch (e) { $("#s-msg").className = "msg small err"; $("#s-msg").textContent = e.message; }
+};
+$("#s-probe").onclick = async () => {
+  try { $("#s-msg").className = "msg small muted"; $("#s-msg").textContent = "Teste am Auto…"; renderStatus(await api("/api/control/sensorsearch/probe", {})); pollSearch(); }
+  catch (e) { $("#s-msg").className = "msg small err"; $("#s-msg").textContent = e.message; }
+};
+$("#s-save").onclick = async () => {
+  const names = [...document.querySelectorAll(".s-pick:checked")].map((c) => c.value);
+  try { const r = await api("/api/control/sensorsearch/save", { names, pack: $("#s-pack").value.trim() }); $("#s-msg").className = "msg small ok"; $("#s-msg").textContent = `Gespeichert (${r.saved.length} Sensoren) – ab jetzt in jedem Scan und im Fahrt-Logger.`; }
+  catch (e) { $("#s-msg").className = "msg small err"; $("#s-msg").textContent = e.message; }
+};
+
 /* ---------- usage ---------- */
 const usd = (v) => "$" + v.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 async function loadUsage() {
@@ -972,7 +1031,7 @@ async function loadEstimate(file) {
 
 /* ---------- settings ---------- */
 async function loadSettings() {
-  loadUsage(); loadNotify();
+  loadUsage(); loadNotify(); loadSearch();
   try { const a = await api("/api/control/auto"); $("#auto-toggle").checked = a.enabled; $("#auto-text").dataset.port = a.port || ""; } catch (_) {}
   const p = STATUS && STATUS.profile;
   if (p) { $("#p-year").value = p.year; $("#p-make").value = p.make; $("#p-model").value = p.model; $("#p-km").value = p.mileage ?? ""; }

@@ -103,6 +103,7 @@ class ControlSession:
         loop_runner: Runner | None = None,
         drive_interval: float = 2.0,
         chat_factory: Callable[[], Any] | None = None,
+        search_factory: Callable[[], Any] | None = None,
     ):
         self.lock = threading.RLock()
         self.runner = runner or _thread_runner
@@ -117,6 +118,8 @@ class ControlSession:
         self.skipped: list[str] = []
         self.battery: dict[str, dict[str, Any]] = {}
         self.chat_factory = chat_factory
+        self.search_factory = search_factory
+        self.search: dict[str, Any] = {}
         self.lan_url: str | None = None
         self.loop_runner = loop_runner or _thread_runner
         self.drive_interval = drive_interval
@@ -480,6 +483,47 @@ class ControlSession:
             "regens": len(self.drive["detector"].events),
         }
 
+    # --- sensor search ----------------------------------------------------------------------
+    def search_suggest(self, vehicle: str, goals: str) -> None:
+        from open_mechanic.sensor_search import SensorSearchEngine
+
+        def work() -> None:
+            engine = self.search_factory() if self.search_factory else SensorSearchEngine()
+            result = engine.suggest(vehicle, goals)
+            self.search = {"vehicle": vehicle, "goals": goals, **result, "results": {}}
+
+        self._start("search", work)
+
+    def search_probe(self) -> None:
+        from open_mechanic.sensor_search import probe_all
+
+        if not self.search.get("candidates"):
+            raise HTTPException(status_code=409, detail="Erst Vorschläge holen")
+        raw = self._raw()
+        candidates = self.search["candidates"]
+
+        def work() -> None:
+            with self.lock:
+                self.search["results"] = probe_all(raw, candidates)
+
+        self._start("probe", work)
+
+    def search_save(self, names: list[str], pack: str) -> dict[str, Any]:
+        from open_mechanic.pid_packs import PackError
+        from open_mechanic.sensor_search import save_pack
+
+        chosen = [c for c in self.search.get("candidates", []) if c["name"] in names]
+        if not chosen:
+            raise HTTPException(status_code=422, detail="Keine Sensoren ausgewählt")
+        try:
+            path = save_pack(pack or "Sensor-Suche", chosen)
+        except PackError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if self.state == "connected" and not self.job.get("running") and self.drive is None:
+            with self.lock:  # use the new sensors right away
+                self.sensors = discover_sensors(self.connection.get_connection(), load_packs())  # type: ignore[union-attr]
+        return {"file": path.name, "saved": [c["name"] for c in chosen]}
+
     # --- battery test -------------------------------------------------------------------
     def battery_step(self, step: str) -> None:
         from open_mechanic.battery import STEP_SECONDS, STEPS, run_step
@@ -590,6 +634,19 @@ class NotifyRequest(BaseModel):
     email: EmailSettings = Field(default_factory=EmailSettings)
 
 
+class SearchRequest(BaseModel):
+    vehicle: str = Field(min_length=3, max_length=200)
+    goals: str = Field(
+        default="DPF-Rußmasse, Ascheladung, km seit letzter Regeneration, Regenerationsstatus",
+        max_length=300,
+    )
+
+
+class SearchSaveRequest(BaseModel):
+    names: list[str] = Field(max_length=30)
+    pack: str = Field(default="Sensor-Suche", max_length=60)
+
+
 class AutoRequest(BaseModel):
     enabled: bool
 
@@ -628,6 +685,24 @@ def build_router(session: ControlSession) -> APIRouter:
         if request.client is not None and request.client.host not in LOOPBACK_CLIENTS:
             raise HTTPException(status_code=403, detail="Nur am Rechner selbst sichtbar")
         return {"url": session.lan_url}
+
+    @router.get("/sensorsearch")
+    def search_state() -> dict[str, Any]:
+        return session.search or {"candidates": [], "caveats": [], "rejected": [], "results": {}}
+
+    @router.post("/sensorsearch/suggest")
+    def search_suggest(request: SearchRequest) -> dict[str, Any]:
+        session.search_suggest(request.vehicle, request.goals)
+        return session.status()
+
+    @router.post("/sensorsearch/probe")
+    def search_probe() -> dict[str, Any]:
+        session.search_probe()
+        return session.status()
+
+    @router.post("/sensorsearch/save")
+    def search_save(request: SearchSaveRequest) -> dict[str, Any]:
+        return session.search_save(request.names, request.pack)
 
     @router.get("/notify")
     def notify_get() -> dict[str, Any]:
