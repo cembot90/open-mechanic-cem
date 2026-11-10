@@ -33,11 +33,13 @@ from open_mechanic.local_store import (
     save_vehicle_profile,
 )
 from open_mechanic.logbook import add_entry, load_logbook
+from open_mechanic.notify import check_reminders, notify_regen_aborted
 from open_mechanic.pid_packs import load_packs
 from open_mechanic.sensors import SensorDef, discover_sensors, label_for, read_all
 from open_mechanic.settings import load_settings
 from open_mechanic.vehicles import active_vehicle_id
 
+REMINDER_EVERY_S = 3600.0
 GAUGE_SENSORS: tuple[str, ...] = (
     "RPM",
     "SPEED",
@@ -190,9 +192,14 @@ class ControlSession:
         self.bg_running = True
 
         def loop() -> None:
+            last_reminders = -1e9
             while self.bg_running:
+                now = time.time()
                 try:
-                    autolog.tick(self, time.time())
+                    autolog.tick(self, now)
+                    if now - last_reminders >= REMINDER_EVERY_S:
+                        last_reminders = now
+                        check_reminders()
                 except Exception as exc:  # never let the watcher thread die
                     self.message = f"Automatik: {exc}"
                 time.sleep(interval)
@@ -435,6 +442,7 @@ class ControlSession:
         summary: dict[str, Any] = drive["trip"].summary(drive["detector"].events)
         save_trip(summary, drive["detector"].events)
         self.last_trip = summary
+        notify_regen_aborted(summary)
         return summary
 
     def forecast(self) -> dict[str, Any]:
@@ -567,6 +575,21 @@ class MaintenanceRequest(BaseModel):
     intervals: list[IntervalModel] = Field(max_length=50)
 
 
+class EmailSettings(BaseModel):
+    enabled: bool = False
+    host: str = Field(default="", max_length=200)
+    port: int = Field(default=587, ge=1, le=65535)
+    user: str = Field(default="", max_length=200)
+    to: str = Field(default="", max_length=200, pattern=r"^$|^[^@\s]+@[^@\s]+$")
+    from_: str = Field(default="", alias="from", max_length=200, pattern=r"^$|^[^@\s]+@[^@\s]+$")
+    starttls: bool = True
+
+
+class NotifyRequest(BaseModel):
+    desktop: bool = False
+    email: EmailSettings = Field(default_factory=EmailSettings)
+
+
 class AutoRequest(BaseModel):
     enabled: bool
 
@@ -605,6 +628,37 @@ def build_router(session: ControlSession) -> APIRouter:
         if request.client is not None and request.client.host not in LOOPBACK_CLIENTS:
             raise HTTPException(status_code=403, detail="Nur am Rechner selbst sichtbar")
         return {"url": session.lan_url}
+
+    @router.get("/notify")
+    def notify_get() -> dict[str, Any]:
+        from open_mechanic import notify
+
+        return notify.public_settings()
+
+    @router.post("/notify")
+    def notify_set(request: NotifyRequest) -> dict[str, Any]:
+        from open_mechanic import notify
+
+        notify.save_settings(request.desktop, request.email.model_dump(by_alias=True))
+        return notify.public_settings()
+
+    @router.post("/notify/test")
+    def notify_test() -> dict[str, Any]:
+        from open_mechanic import notify
+
+        used = notify.notify(
+            "test",
+            "open-mechanic Testnachricht",
+            "Wenn du das liest, funktionieren die Benachrichtigungen.",
+            force=True,
+        )
+        if not used:
+            raise HTTPException(
+                status_code=422,
+                detail="Nichts gesendet - Desktop-Hinweis bzw. E-Mail aktivieren und Angaben prüfen "
+                "(E-Mail-Passwort: OM_SMTP_PASSWORD in der .env).",
+            )
+        return {"sent": used}
 
     @router.get("/auto")
     def auto_get() -> dict[str, Any]:

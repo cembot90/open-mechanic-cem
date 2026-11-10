@@ -362,6 +362,25 @@ footer { color: var(--muted); font-size: 12px; padding: 20px 0 40px; border-top:
       <p class="muted small" id="lan-text">Starte das Cockpit mit <code>open-mechanic serve --lan</code>, dann erscheint hier ein Link mit Zugangscode für dein Handy (beide Geräte im selben WLAN, z. B. dem des OBD-Dongles). Nur in vertrauenswürdigen WLANs nutzen.</p>
       <p id="lan-url" style="word-break:break-all;font-weight:700"></p>
     </div>
+    <h2>Benachrichtigungen</h2>
+    <div class="card">
+      <p class="small muted">Erinnerungen an fällige Wartungen und abgebrochene DPF-Regenerationen – auch wenn das Cockpit nicht im Vordergrund ist (das Cockpit-Fenster/Programm muss laufen). Jede Meldung höchstens einmal pro Woche.</p>
+      <label style="display:flex;gap:10px;align-items:center;margin:0;font-size:15px;color:var(--fg)"><input type="checkbox" id="n-desktop" style="width:auto"> Hinweis auf dem Rechner (macOS / Windows / Linux)</label>
+      <label style="display:flex;gap:10px;align-items:center;font-size:15px;color:var(--fg)"><input type="checkbox" id="n-email" style="width:auto"> Zusätzlich per E-Mail</label>
+      <div id="n-email-fields" class="row" hidden>
+        <div><label for="n-host">SMTP-Server</label><input id="n-host" placeholder="smtp.beispiel.de" autocomplete="off"></div>
+        <div style="flex:0 1 90px"><label for="n-port">Port</label><input id="n-port" type="number" value="587"></div>
+        <div><label for="n-user">Benutzer</label><input id="n-user" autocomplete="off"></div>
+        <div><label for="n-to">Empfänger</label><input id="n-to" type="email"></div>
+        <div><label for="n-from">Absender (optional)</label><input id="n-from" type="email"></div>
+      </div>
+      <p class="small muted" id="n-pw"></p>
+      <div class="row" style="margin-top:8px">
+        <div style="flex:0 0 auto"><button class="btn btn-red btn-small" id="n-save" type="button">Speichern</button></div>
+        <div style="flex:0 0 auto"><button class="btn btn-ghost btn-small" id="n-test" type="button">Testnachricht senden</button></div>
+      </div>
+      <div class="msg small" id="n-msg"></div>
+    </div>
     <h2>Automatik</h2>
     <div class="card">
       <label style="display:flex;gap:10px;align-items:center;margin:0;font-size:15px;color:var(--fg)"><input type="checkbox" id="auto-toggle" style="width:auto"> Fahrt-Logger automatisch (ohne Knopfdruck)</label>
@@ -905,6 +924,25 @@ $("#log-form").addEventListener("submit", async (e) => {
   } catch (err) { $("#log-msg").className = "msg err"; $("#log-msg").textContent = err.message; }
 });
 
+async function loadNotify() {
+  try {
+    const n = await api("/api/control/notify"); const e = n.email;
+    $("#n-desktop").checked = n.desktop; $("#n-email").checked = e.enabled; $("#n-email-fields").hidden = !e.enabled;
+    $("#n-host").value = e.host; $("#n-port").value = e.port; $("#n-user").value = e.user; $("#n-to").value = e.to; $("#n-from").value = e.from;
+    $("#n-pw").textContent = e.password_set ? "E-Mail-Passwort: aus der .env (OM_SMTP_PASSWORD) gefunden." : "E-Mail-Passwort: nicht gesetzt – trage OM_SMTP_PASSWORD in die .env ein (wird bewusst nicht im Browser gespeichert).";
+  } catch (_) {}
+}
+$("#n-email").addEventListener("change", (e) => { $("#n-email-fields").hidden = !e.target.checked; });
+$("#n-save").onclick = async () => {
+  try {
+    await api("/api/control/notify", { desktop: $("#n-desktop").checked, email: { enabled: $("#n-email").checked, host: $("#n-host").value.trim(), port: Number($("#n-port").value) || 587, user: $("#n-user").value.trim(), to: $("#n-to").value.trim(), from: $("#n-from").value.trim(), starttls: true } });
+    $("#n-msg").className = "msg small ok"; $("#n-msg").textContent = "Gespeichert."; loadNotify();
+  } catch (err) { $("#n-msg").className = "msg small err"; $("#n-msg").textContent = err.message; }
+};
+$("#n-test").onclick = async () => {
+  try { const r = await api("/api/control/notify/test", {}); $("#n-msg").className = "msg small ok"; $("#n-msg").textContent = "Gesendet über: " + r.sent.join(", "); }
+  catch (err) { $("#n-msg").className = "msg small err"; $("#n-msg").textContent = err.message; }
+};
 $("#auto-toggle").addEventListener("change", async (e) => {
   try { await api("/api/control/auto", { enabled: e.target.checked }); toast(e.target.checked ? "Automatik an." : "Automatik aus."); refresh(); } catch (err) { toast(err.message); e.target.checked = !e.target.checked; }
 });
@@ -934,7 +972,7 @@ async function loadEstimate(file) {
 
 /* ---------- settings ---------- */
 async function loadSettings() {
-  loadUsage();
+  loadUsage(); loadNotify();
   try { const a = await api("/api/control/auto"); $("#auto-toggle").checked = a.enabled; $("#auto-text").dataset.port = a.port || ""; } catch (_) {}
   const p = STATUS && STATUS.profile;
   if (p) { $("#p-year").value = p.year; $("#p-make").value = p.make; $("#p-model").value = p.model; $("#p-km").value = p.mileage ?? ""; }

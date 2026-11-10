@@ -141,6 +141,10 @@ def add_scan_parsers(subparsers: Any, add_connection_args: Any) -> None:
     pid_test.add_argument("--formula", default=None, help="Formel testen, z. B. (A*256+B)/100")
 
     subparsers.add_parser("service", help="Wartungs-Erinnerungen anzeigen")
+    remind = subparsers.add_parser(
+        "remind", help="Fällige Erinnerungen jetzt senden (für cron/launchd/Aufgabenplanung)"
+    )
+    remind.add_argument("--test", action="store_true", help="Testnachricht senden")
     usage_cmd = subparsers.add_parser("usage", help="KI-Kosten: Monatsübersicht und Limit")
     usage_cmd.add_argument(
         "--limit", type=float, default=None, help="Monatslimit in USD (0 = kein Limit)"
@@ -1226,5 +1230,36 @@ def run_usage(args: argparse.Namespace, console: Console) -> int:
         console.print("[dim]  Kein Monatslimit gesetzt (open-mechanic usage --limit 5)[/dim]")
     console.print(
         "[dim]Schätzung nach Listenpreisen - maßgeblich ist die Abrechnung in der Anthropic-Konsole.[/dim]"
+    )
+    return 0
+
+
+def run_remind(args: argparse.Namespace, console: Console) -> int:
+    from open_mechanic import notify
+
+    settings = notify.load_settings()
+    if not settings["desktop"] and not settings["email"]["enabled"]:
+        console.print(
+            "[yellow]Keine Benachrichtigung aktiviert.[/yellow] [dim]Cockpit → Einstellungen → Benachrichtigungen.[/dim]"
+        )
+        return 1
+    if getattr(args, "test", False):
+        used = notify.notify(
+            "test",
+            "open-mechanic Testnachricht",
+            "Die Benachrichtigungen funktionieren.",
+            force=True,
+        )
+        console.print(
+            f"[green]Gesendet über: {', '.join(used)}[/green]"
+            if used
+            else "[red]Senden fehlgeschlagen (Einstellungen / OM_SMTP_PASSWORD prüfen).[/red]"
+        )
+        return 0 if used else 1
+    sent = notify.check_reminders()
+    console.print(
+        f"[green]{sent} Erinnerung(en) gesendet.[/green]"
+        if sent
+        else "[dim]Nichts fällig bzw. schon gemeldet.[/dim]"
     )
     return 0

@@ -43,6 +43,7 @@ from open_mechanic.scan_cli import (
     run_logbook,
     run_pid_test,
     run_regen,
+    run_remind,
     run_report,
     run_restore,
     run_scan,
@@ -234,6 +235,8 @@ def main(argv: list[str] | None = None) -> int:
         return run_regen(console)
     if args.command == "battery":
         return run_battery(args, console)
+    if args.command == "remind":
+        return run_remind(args, console)
     if args.command == "usage":
         return run_usage(args, console)
     if args.command == "vehicles":
