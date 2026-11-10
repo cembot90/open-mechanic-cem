@@ -72,6 +72,12 @@ nav button[aria-current="page"]::after { content: ""; position: absolute; left: 
 .hero-row.hero-actions { gap: 10px; padding-top: 16px; border-top: 1px solid rgba(255,255,255,.1); }
 .pill { display: inline-flex; align-items: center; gap: 8px; padding: 5px 12px; border-radius: 999px;
   background: rgba(255,255,255,.07); border: 1px solid rgba(255,255,255,.14); font-size: 12.5px; font-weight: 600; color: #f2f2f5; }
+body[data-conn="connected"] .hero-sub { display: none; }
+body:not([data-view="cockpit"]) .hero { padding: 16px 24px 16px; margin-top: 14px; border-radius: 16px; }
+body:not([data-view="cockpit"]) .hero-sub, body:not([data-view="cockpit"]) .hero-actions { display: none; }
+body:not([data-view="cockpit"]) .hero h1 { font-size: clamp(20px, 2.6vw, 26px); max-width: none; }
+body:not([data-view="cockpit"]) .hero .eyebrow { margin-bottom: 2px; font-size: 10.5px; }
+body:not([data-view="cockpit"]) .hero-row { margin-top: 10px; }
 .pill[style*="pointer"] { transition: background .15s; } .pill[style*="pointer"]:hover { background: rgba(255,255,255,.14); }
 .dot { width: 9px; height: 9px; border-radius: 50%; background: #6b6b73; flex: none; }
 .dot.on { background: var(--ok); box-shadow: 0 0 10px var(--ok); }
@@ -84,7 +90,8 @@ nav button[aria-current="page"]::after { content: ""; position: absolute; left: 
   min-height: 40px; padding: 8px 18px; border-radius: 10px; font-weight: 700; font-size: 14px; letter-spacing: .005em; line-height: 1.2;
   transition: transform .08s, filter .15s, background .15s, border-color .15s; }
 .btn:active:not(:disabled) { transform: translateY(1px); }
-.btn:disabled { opacity: .5; cursor: not-allowed; filter: saturate(.35); box-shadow: none !important; }
+.btn:disabled { cursor: not-allowed; box-shadow: none; background: var(--card2); color: var(--muted); border-color: var(--line); opacity: .75; }
+.hero .btn:disabled { background: rgba(255,255,255,.06); color: rgba(255,255,255,.5); border-color: rgba(255,255,255,.12); }
 .btn-red { background: linear-gradient(180deg, var(--red2), var(--red)); color: #fff; box-shadow: 0 4px 16px var(--redglow); }
 .btn-red:hover:not(:disabled) { filter: brightness(1.1); }
 .btn-ghost { background: var(--card2); color: var(--fg); border-color: var(--line); }
@@ -108,6 +115,7 @@ input[type="checkbox"] { accent-color: var(--red); width: 18px !important; heigh
 input[type="date"], input[type="number"] { font-variant-numeric: tabular-nums; }
 .row { display: flex; gap: 12px; flex-wrap: wrap; align-items: end; }
 .row > * { flex: 1 1 150px; }
+.row > .btn { flex: 0 0 auto; }
 .row label { margin-top: 0; }
 .veh-select { width: auto; min-width: 200px; max-width: 100%; min-height: 36px; padding-top: 6px; padding-bottom: 6px; background-color: rgba(255,255,255,.1); color: #fff; border-color: rgba(255,255,255,.25);
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%23ddd' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); }
@@ -130,7 +138,6 @@ h2 .tag { font-size: 11px; font-weight: 700; margin-left: 0; color: var(--redtex
 .card h3 { margin: 0 0 8px; font-size: 15px; letter-spacing: -.005em; }
 .card > p:first-of-type, .card h3 + p { margin-top: 0; }
 .card p { margin: 8px 0; }
-.card .row .btn { width: 100%; }
 .muted { color: var(--muted); }
 .small { font-size: 13px; }
 .empty { padding: 28px 20px; text-align: center; color: var(--muted); border: 1px dashed var(--line2); border-radius: var(--radius); background: color-mix(in srgb, var(--card) 50%, transparent); }
@@ -173,6 +180,11 @@ h2 .tag { font-size: 11px; font-weight: 700; margin-left: 0; color: var(--redtex
 .band { position: relative; height: 18px; border-radius: 99px; background: var(--card2); border: 1px solid var(--line); margin-top: 10px; }
 .band .target { position: absolute; top: 0; bottom: 0; background: color-mix(in srgb, var(--ok) 35%, transparent); border-left: 2px solid var(--ok); border-right: 2px solid var(--ok); }
 .band .mark { position: absolute; top: -4px; width: 4px; height: 24px; border-radius: 2px; background: var(--red2); transform: translateX(-2px); transition: left .3s; box-shadow: 0 0 10px var(--redglow); }
+#run-view .bar { height: 14px; margin-top: 4px; }
+#run-view #run-meta { margin-top: 0; font-variant-numeric: tabular-nums; }
+#run-view .big { margin-top: 6px; }
+#codes > div { padding: 7px 0; border-bottom: 1px solid var(--line); }
+#codes > div:last-child { border-bottom: 0; }
 .warnlist { margin: 10px 0 0; padding-left: 18px; color: var(--warn); }
 
 /* ---------- lists ---------- */
@@ -268,7 +280,7 @@ footer { color: var(--muted); font-size: 12px; padding: 20px 0 40px; border-top:
 }
 </style>
 </head>
-<body>
+<body data-view="cockpit">
 <header class="topbar"><div class="wrap">
   <div class="brand">
     <div class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round"><path d="M4 15a8 8 0 1 1 16 0"/><path d="M12 15l4-5"/></svg></div>
@@ -579,9 +591,9 @@ $("#theme").addEventListener("change", (e) => { applyTheme(e.target.value); try 
 
 /* ---------- navigation ---------- */
 function show(view) {
-  VIEW = view;
+  VIEW = view; document.body.dataset.view = view;
   for (const b of document.querySelectorAll("#nav button")) {
-    if (b.dataset.view === view) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
+    if (b.dataset.view === view) { b.setAttribute("aria-current", "page"); if (b.scrollIntoView) b.scrollIntoView({ inline: "center", block: "nearest" }); } else b.removeAttribute("aria-current");
   }
   for (const s of document.querySelectorAll("section.view")) s.classList.toggle("active", s.id === "view-" + view);
   if (view === "reports") loadReports();
@@ -641,7 +653,7 @@ function updateGauges(readings) {
 
 /* ---------- status / hero ---------- */
 function renderStatus(s) {
-  STATUS = s;
+  STATUS = s; document.body.dataset.conn = s.state;
   const p = s.profile;
   $("#hero-title").innerHTML = "";
   if (p) { $("#hero-title").append(`${p.year} ${p.make} `, el("em", { text: p.model })); }
