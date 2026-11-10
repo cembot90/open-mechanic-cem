@@ -36,6 +36,10 @@ MIN_COMPLETE_SECONDS = 8 * 60
 TRIGGER_DROP = 30.0
 SHORT_TRIP_KM = 10.0
 WARM_COOLANT = 70.0
+MAX_STEP_S = 10.0  # samples further apart than this are not integrated
+HARSH_ACCEL = 2.5  # m/s^2 (~9 km/h per second)
+HARSH_BRAKE = 3.0
+HIGH_RPM = 3000.0
 
 # Channels the drive logger samples (sensor names before flattening)
 DRIVE_SENSORS = (
@@ -201,11 +205,40 @@ class Trip:
     max_coolant: float | None = None
     max_speed: float | None = None
     samples: int = 0
+    fuel_l: float = 0.0
+    fuel_samples: int = 0
+    harsh_accel: int = 0
+    harsh_brake: int = 0
+    high_rpm_s: float = 0.0
+    idle_s: float = 0.0
+    trigger_start: float | None = None
+    trigger_end: float | None = None
     _last_ts: float | None = None
+    _last_speed: float | None = None
 
     def feed(self, ts: float, readings: dict[str, Any], km: float | None) -> None:
         speed = _value(readings, "SPEED")
         coolant = _value(readings, "COOLANT_TEMP")
+        rpm = _value(readings, "RPM")
+        fuel_rate = _value(readings, "FUEL_RATE")
+        trigger = _value(readings, TRIGGER_CHANNEL)
+        dt = ts - self._last_ts if self._last_ts is not None else 0.0
+        if 0 < dt <= MAX_STEP_S:  # gaps (logger paused, bus errors) must not count as driving
+            if fuel_rate is not None:
+                self.fuel_l += fuel_rate * dt / 3600.0
+                self.fuel_samples += 1
+            if speed is not None and self._last_speed is not None:
+                accel = (speed - self._last_speed) / 3.6 / dt
+                self.harsh_accel += accel > HARSH_ACCEL
+                self.harsh_brake += accel < -HARSH_BRAKE
+            if rpm is not None and rpm > HIGH_RPM:
+                self.high_rpm_s += dt
+            if speed is not None and speed < 1 and rpm is not None and rpm > 0:
+                self.idle_s += dt
+        if trigger is not None:
+            self.trigger_start = self.trigger_start if self.trigger_start is not None else trigger
+            self.trigger_end = trigger
+        self._last_speed = speed if speed is not None else self._last_speed
         if km is not None:
             self.start_km = self.start_km if self.start_km is not None else km
             self.last_km = km
@@ -220,8 +253,41 @@ class Trip:
         self.duration_s = round(ts - self.started_at, 1)
         self.samples += 1
 
-    def summary(self, regens: list[RegenEvent]) -> dict[str, Any]:
+    def style(self) -> dict[str, Any]:
+        """Fuel consumption and driving-style figures for this trip (None where unknown)."""
+        enough = self.samples >= 5 and self.duration_s >= 120
+        per_100 = (
+            round(self.fuel_l / self.distance_km * 100, 1)
+            if self.fuel_samples and self.distance_km >= 1 and self.fuel_l > 0
+            else None
+        )
+        high_pct = round(100 * self.high_rpm_s / self.duration_s, 1) if self.duration_s else 0.0
+        idle_pct = round(100 * self.idle_s / self.duration_s, 1) if self.duration_s else 0.0
+        score = None
+        if enough:
+            events_per_100km = (
+                (self.harsh_accel + self.harsh_brake) / max(self.distance_km, 1) * 100
+            )
+            penalty = (
+                min(40.0, events_per_100km * 2)
+                + min(30.0, high_pct)
+                + min(20.0, max(idle_pct - 10, 0) * 0.5)
+            )
+            score = max(0, round(100 - penalty))
         return {
+            "fuel_l": round(self.fuel_l, 2) if self.fuel_samples else None,
+            "l_per_100km": per_100,
+            "harsh_accel": self.harsh_accel,
+            "harsh_brake": self.harsh_brake,
+            "high_rpm_pct": high_pct,
+            "idle_pct": idle_pct,
+            "style_score": score,
+            "trigger_start": self.trigger_start,
+            "trigger_end": self.trigger_end,
+        }
+
+    def summary(self, regens: list[RegenEvent]) -> dict[str, Any]:
+        return self.style() | {
             "started_at": _now_iso(self.started_at),
             "duration_min": round(self.duration_s / 60, 1),
             "distance_km": self.distance_km,
@@ -276,7 +342,22 @@ def regen_stats(current_km: float | None = None) -> dict[str, Any]:
     km_values = [float(t["end_km"]) for t in trips if isinstance(t.get("end_km"), int | float)]
     known = [*km_values, *([float(current_km)] if current_km is not None else [])]
     now_km = max(known) if known else None
+    fuel_trips = [
+        t for t in trips if t.get("l_per_100km") and float(t.get("distance_km") or 0) >= 1
+    ]
+    fuel_km = sum(float(t["distance_km"]) for t in fuel_trips)
+    fuel_total = sum(float(t.get("fuel_l") or 0) for t in fuel_trips)
+    scores = [t["style_score"] for t in trips if isinstance(t.get("style_score"), int | float)]
+    short_share = 100 * sum(1 for t in trips if t.get("short_trip")) / len(trips) if trips else None
+    aborted_share = (
+        sum(1 for r in regens if not r.get("completed")) / len(regens) if regens else 0.0
+    )
     return {
+        "avg_l_per_100": round(fuel_total / fuel_km * 100, 1) if fuel_km else None,
+        "style_score": round(sum(scores) / len(scores)) if scores else None,
+        "dpf_score": max(0, round(100 - 0.7 * short_share - 30 * aborted_share))
+        if short_share is not None
+        else None,
         "count": len(regens),
         "completed": sum(1 for r in regens if r.get("completed")),
         "aborted": sum(1 for r in regens if not r.get("completed")),
@@ -304,8 +385,39 @@ def format_regen_for_prompt(stats: dict[str, Any]) -> str | None:
         lines.append(f"  Ø Abstand zwischen Regenerationen: {stats['avg_km_between']} km")
     if stats["km_since_last"] is not None:
         lines.append(f"  Seit der letzten Regeneration: {stats['km_since_last']} km")
+    if stats["avg_l_per_100"] is not None:
+        lines.append(f"  Ø Verbrauch laut Fahrt-Logger: {stats['avg_l_per_100']} l/100 km")
+    if stats["style_score"] is not None:
+        lines.append(
+            f"  Fahrstil-Wertung Ø {stats['style_score']}/100, DPF-Schonung {stats['dpf_score']}/100"
+        )
     if stats["short_trip_share"] is not None:
         lines.append(
             f"  Anteil Kurzstrecken (< 10 km oder Motor nicht warm): {stats['short_trip_share']} %"
         )
     return "\n".join(lines)
+
+
+def driving_advice(stats: dict[str, Any]) -> list[str]:
+    """Plain-language hints derived from the statistics (German)."""
+    advice: list[str] = []
+    if stats["trips"] < 3:
+        return [
+            "Noch zu wenige Fahrten für Hinweise - der Fahrt-Logger lernt mit jeder Fahrt dazu."
+        ]
+    if (stats["short_trip_share"] or 0) > 50:
+        advice.append(
+            "Mehr als die Hälfte der Fahrten sind Kurzstrecken. Der Partikelfilter kommt so selten auf "
+            "Temperatur. Gelegentlich 20-30 Minuten Landstraße/Autobahn bei gleichmäßiger Fahrt helfen."
+        )
+    if stats["aborted"]:
+        advice.append(
+            "Es gab abgebrochene Regenerationen. Wenn der Lüfter nachläuft oder der Motor im Stand "
+            "ungewöhnlich hoch dreht, den Motor nicht gleich abstellen."
+        )
+    if stats["style_score"] is not None and stats["style_score"] < 60:
+        advice.append(
+            "Viele harte Beschleunigungen/Bremsungen oder hohe Drehzahlen. Vorausschauend fahren spart "
+            "Kraftstoff und schont Bremsen und Reifen."
+        )
+    return advice or ["Fahrprofil unauffällig - weiter so."]

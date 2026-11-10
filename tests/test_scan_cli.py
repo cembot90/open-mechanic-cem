@@ -176,11 +176,11 @@ def test_run_scan_full_simulated_no_ai(in_tmp: Path) -> None:
     assert report.vehicle == {"year": 2016, "make": "VW", "model": "Passat", "mileage": 187000}
     assert report.vin == "WVWZZZ1KZSIMULATE"
     assert report.dtcs[0]["code"] == "P2002"
-    assert report.sensor_sources == {"standard": 13, "extended": 6}
+    assert report.sensor_sources == {"standard": 14, "extended": 6}
     assert report.notes == "Ruckeln"
     assert report.diagnosis is None
     output = buffer.getvalue()
-    assert "19 Sensoren gefunden" in output
+    assert "20 Sensoren gefunden" in output
     assert "Fehlercodes:" in output
     assert "open-mechanic diagnose" in output
 

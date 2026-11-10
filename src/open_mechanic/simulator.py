@@ -199,6 +199,10 @@ class SimulatedOBD:
                 self._noise(105 if self.phase == "idle" else 160, 5) * Unit.kilopascal
             ),
             "BAROMETRIC_PRESSURE": lambda: 99 * Unit.kilopascal,
+            "FUEL_RATE": lambda: (
+                {"idle": 1.1, "revved": 4.6, "drive": 5.6}[self.phase]
+                * Unit.Quantity(1, "liter / hour")
+            ),
             "FUEL_TYPE": lambda: "Gasoline" if lean else "Diesel",
             "ODOMETER": lambda: round(187_432.4 + self._driven_km(), 1) * Unit.km,
             "BOOST_PRESSURE": lambda: {

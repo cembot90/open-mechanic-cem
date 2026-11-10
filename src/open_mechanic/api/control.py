@@ -705,10 +705,12 @@ def build_router(session: ControlSession) -> APIRouter:
     @router.get("/regen")
     def regen() -> dict[str, Any]:
         from open_mechanic.maintenance import current_mileage
-        from open_mechanic.regen import load_regens, load_trips, regen_stats
+        from open_mechanic.regen import driving_advice, load_regens, load_trips, regen_stats
 
+        stats = regen_stats(current_mileage()[0])
         return {
-            "stats": regen_stats(current_mileage()[0]),
+            "stats": stats,
+            "advice": driving_advice(stats),
             "regens": load_regens()[-30:][::-1],
             "trips": load_trips()[-30:][::-1],
         }

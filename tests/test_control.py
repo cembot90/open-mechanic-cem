@@ -67,7 +67,7 @@ def test_full_guided_scan_flow() -> None:
     assert client.get("/api/control/profile").json()["make"] == "VW"
 
     status = post(client, "/connect", {"port": "sim://dpf"}).json()
-    assert status["state"] == "connected" and status["sensor_count"] == 19
+    assert status["state"] == "connected" and status["sensor_count"] == 20
     assert status["protocol"] == "Simulator (dpf)" and status["sensor_sources"]["extended"] == 6
 
     live = client.get("/api/control/live").json()

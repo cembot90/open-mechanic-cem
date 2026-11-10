@@ -276,6 +276,8 @@ footer { color: var(--muted); font-size: 12px; padding: 20px 0 40px; border-top:
     <h2>DPF-Regenerationen <span class="tag">aus dem Fahrt-Logger</span></h2>
     <div class="grid g-tiles" id="dpf-tiles"></div>
     <p class="small muted" id="dpf-hint"></p>
+    <div class="card"><h3>Hinweise</h3><ul id="dpf-advice" style="margin:0;padding-left:18px"></ul>
+      <p class="small muted" style="margin-bottom:0">Fahrstil: harte Beschleunigung/Bremsung, hohe Drehzahl und Leerlaufanteil. DPF-Schonung: Anteil Kurzstrecken und abgebrochene Regenerationen. Der Verbrauch kommt vom Auto (falls es ihn meldet).</p></div>
     <h2>Regenerationen</h2>
     <div id="dpf-regens"></div>
     <h2>Fahrten</h2>
@@ -540,7 +542,12 @@ async function loadDpf() {
       tile("Ø Abstand", st.avg_km_between ? fmt(st.avg_km_between) + " km" : "–", st.avg_km_between && st.avg_km_between < 200 ? "warn" : ""),
       tile("seit der letzten", st.km_since_last !== null ? fmt(st.km_since_last) + " km" : "–"),
       tile("Kurzstrecken", st.short_trip_share !== null ? st.short_trip_share + " %" : "–", st.short_trip_share > 50 ? "warn" : ""),
-      tile("Fahrten", `${fmt(st.trips)} · ${fmt(st.total_km)} km`));
+      tile("Fahrten", `${fmt(st.trips)} · ${fmt(st.total_km)} km`),
+      tile("Ø Verbrauch", st.avg_l_per_100 !== null ? fmt(st.avg_l_per_100, 1) + " l/100" : "–"),
+      tile("Fahrstil", st.style_score !== null ? st.style_score + "/100" : "–", st.style_score !== null && st.style_score < 60 ? "warn" : st.style_score >= 80 ? "good" : ""),
+      tile("DPF-Schonung", st.dpf_score !== null ? st.dpf_score + "/100" : "–", st.dpf_score !== null && st.dpf_score < 50 ? "bad" : st.dpf_score >= 75 ? "good" : "warn"));
+    const adv = $("#dpf-advice"); adv.textContent = "";
+    for (const a of d.advice) adv.append(el("li", { text: a }));
     $("#dpf-hint").textContent = st.trips ? (st.aborted ? "Abgebrochene Regenerationen entstehen meist durch Kurzstrecken. Gelegentlich 20–30 min Landstraße/Autobahn hilft dem Filter." : "") : "Noch keine Fahrten – im Cockpit „Fahrt starten“ drücken, bevor du losfährst.";
     const table = (head, rows) => rows.length ? el("div", { class: "card scroll" }, el("table", {}, el("tr", {}, head.map((h) => el("th", { text: h }))), rows)) : el("div", { class: "empty", text: "Noch keine Einträge." });
     $("#dpf-regens").textContent = "";
@@ -550,8 +557,9 @@ async function loadDpf() {
       el("td", { text: r.trigger_start !== null && r.trigger_end !== null ? `${fmt(r.trigger_start)} → ${fmt(r.trigger_end)} %` : "–" }),
       el("td", {}, el("span", { class: "badge " + (r.completed ? "sev-info" : "sev-critical"), text: r.completed ? "abgeschlossen" : "abgebrochen" }), " ", el("span", { class: "small muted", text: r.completed ? "" : r.reason }))))));
     $("#dpf-trips").textContent = "";
-    $("#dpf-trips").append(table(["Start", "Strecke", "Dauer", "max. Kühlmittel", "Regenerationen", ""], d.trips.map((t) => el("tr", {},
+    $("#dpf-trips").append(table(["Start", "Strecke", "Dauer", "Verbrauch", "Fahrstil", "max. Kühlmittel", "Regenerationen", ""], d.trips.map((t) => el("tr", {},
       el("td", { text: t.started_at.replace("T", " ").slice(0, 16) }), el("td", { text: fmt(t.distance_km, 1) + " km" }), el("td", { text: fmt(t.duration_min, 1) + " min" }),
+      el("td", { text: t.l_per_100km ? fmt(t.l_per_100km, 1) + " l/100" : "–" }), el("td", { text: t.style_score !== null && t.style_score !== undefined ? t.style_score + "/100" : "–" }),
       el("td", { text: t.max_coolant !== null ? fmt(t.max_coolant) + " °C" : "–" }), el("td", { text: `${t.regens}${t.regens_aborted ? " (" + t.regens_aborted + " abgebr.)" : ""}` }),
       el("td", {}, t.short_trip ? el("span", { class: "badge sev-warning", text: "Kurzstrecke" }) : "")))));
   } catch (e) { $("#dpf-tiles").textContent = e.message; }

@@ -178,6 +178,8 @@ def test_storage_stats_and_prompt() -> None:
         "avg_km_between": None,
         "km_since_last": None,
         "short_trip_share": None,
+        "avg_l_per_100": None,
+        "style_score": None,
     }
     assert (
         regen.format_regen_for_prompt(minimal)
@@ -342,3 +344,120 @@ def test_drive_text_shows_states() -> None:
     )
     text = scan_cli._drive_text(trip, d, 90).plain
     assert "seit 1.5 min" in text and "600 °C" in text and "Beladung ~70 %" in text
+
+
+def test_trip_fuel_and_style() -> None:
+    t = regen.Trip(started_at=0)
+    # 30 s at 60 km/h and 6 l/h, then hard braking, then a harsh start with high rpm
+    for second, (speed, rpm) in enumerate([(60, 2000), (60, 2000), (60, 2000)]):
+        t.feed(
+            second * 10.0,
+            r(
+                SPEED=float(speed),
+                RPM=float(rpm),
+                FUEL_RATE=6.0,
+                DIESEL_AFTERTREATMENT_DPF_REGEN_TRIGGER=40.0 + second,
+            ),
+            1000.0 + second * 0.17,
+        )
+    t.feed(
+        35.0, r(SPEED=20.0, RPM=1500.0, FUEL_RATE=2.0), 1000.6
+    )  # -40 km/h in 5 s = -2.2 m/s2 (not harsh)
+    t.feed(36.0, r(SPEED=5.0, RPM=1200.0, FUEL_RATE=1.0), 1000.65)  # -15 km/h in 1 s = harsh brake
+    t.feed(37.0, r(SPEED=0.0, RPM=800.0, FUEL_RATE=0.8), 1000.66)  # standing, idling
+    t.feed(
+        38.0, r(SPEED=30.0, RPM=3500.0, FUEL_RATE=9.0), 1000.67
+    )  # +30 km/h in 1 s = harsh accel, high rpm
+    t.feed(500.0, r(SPEED=30.0, RPM=3500.0), 1000.7)  # 462 s gap: not integrated
+    style = t.style()
+    assert style["harsh_brake"] == 1 and style["harsh_accel"] == 1
+    assert style["fuel_l"] == pytest.approx(
+        6 * 20 / 3600 + 2 * 5 / 3600 + 1 / 3600 + 0.8 / 3600 + 9 / 3600, abs=0.01
+    )
+    assert style["l_per_100km"] is None  # under 1 km driven
+    assert style["trigger_start"] == 40.0 and style["trigger_end"] == 42.0
+    assert style["high_rpm_pct"] == pytest.approx(100 * 1 / 500, abs=0.1) and style[
+        "idle_pct"
+    ] == pytest.approx(100 * 1 / 500, abs=0.1)
+    assert style["style_score"] is not None and style["style_score"] < 100
+
+
+def test_style_score_and_consumption_per_100km() -> None:
+    calm = regen.Trip(started_at=0)
+    for i in range(0, 700, 10):
+        calm.feed(float(i), r(SPEED=80.0, RPM=2000.0, FUEL_RATE=5.0), 1000.0 + i * 80 / 3600)
+    style = calm.style()
+    assert style["style_score"] == 100 and style["l_per_100km"] == pytest.approx(6.3, abs=0.2)
+
+    wild = regen.Trip(started_at=0)
+    for i in range(0, 700, 2):
+        wild.feed(
+            float(i),
+            r(SPEED=100.0 if i % 4 == 0 else 20.0, RPM=3800.0, FUEL_RATE=12.0),
+            1000.0 + i * 0.01,
+        )
+    assert wild.style()["style_score"] < 40
+
+    short = regen.Trip(started_at=0)
+    short.feed(0.0, r(SPEED=1.0), None)
+    assert (
+        short.style()["style_score"] is None
+        and short.style()["fuel_l"] is None
+        and short.style()["high_rpm_pct"] == 0.0
+    )
+    empty = regen.Trip(started_at=0)
+    assert empty.style()["idle_pct"] == 0.0
+
+
+def test_stats_consumption_scores_and_advice() -> None:
+    assert regen.driving_advice(regen.regen_stats()) == [
+        "Noch zu wenige Fahrten für Hinweise - der Fahrt-Logger lernt mit jeder Fahrt dazu."
+    ]
+    for _ in range(4):
+        regen.save_trip(
+            {
+                "distance_km": 5,
+                "short_trip": True,
+                "end_km": 1,
+                "fuel_l": 0.5,
+                "l_per_100km": 10.0,
+                "style_score": 50,
+            },
+            [],
+        )
+    regen.save_trip(
+        {
+            "distance_km": 100,
+            "short_trip": False,
+            "end_km": 2,
+            "fuel_l": 6.0,
+            "l_per_100km": 6.0,
+            "style_score": 90,
+        },
+        [],
+    )
+    stats = regen.regen_stats()
+    assert stats["avg_l_per_100"] == pytest.approx(6.7, abs=0.1) and stats["style_score"] == 58
+    assert stats["dpf_score"] == round(100 - 0.7 * 80)
+    text = regen.format_regen_for_prompt(stats)
+    assert (
+        text is not None
+        and "Verbrauch laut Fahrt-Logger" in text
+        and "Fahrstil-Wertung Ø 58/100, DPF-Schonung 44/100" in text
+    )
+    advice = regen.driving_advice(stats | {"aborted": 1})
+    assert (
+        len(advice) == 3
+        and "Kurzstrecken" in advice[0]
+        and "abgebrochene" in advice[1]
+        and "Fahrstil" not in advice[0]
+    )
+    assert regen.driving_advice(
+        {"trips": 5, "short_trip_share": 10, "aborted": 0, "style_score": 80}
+    ) == ["Fahrprofil unauffällig - weiter so."]
+    # aborted regens lower the DPF score further
+    regen.save_trip(
+        {"distance_km": 20, "short_trip": False},
+        [regen.RegenEvent("a", "b", 100, "status", False, "kurz")],
+    )
+    assert regen.regen_stats()["dpf_score"] < stats["dpf_score"]
