@@ -358,6 +358,16 @@ footer { color: var(--muted); font-size: 12px; padding: 20px 0 40px; border-top:
       <p class="muted small" id="lan-text">Starte das Cockpit mit <code>open-mechanic serve --lan</code>, dann erscheint hier ein Link mit Zugangscode für dein Handy (beide Geräte im selben WLAN, z. B. dem des OBD-Dongles). Nur in vertrauenswürdigen WLANs nutzen.</p>
       <p id="lan-url" style="word-break:break-all;font-weight:700"></p>
     </div>
+    <h2>KI-Kosten</h2>
+    <div class="card" id="usage-card">
+      <div class="grid g-tiles" id="usage-tiles"></div>
+      <form id="limit-form" class="row" style="margin-top:12px">
+        <div><label for="limit-input">Monatslimit (USD, leer = keins)</label><input id="limit-input" type="number" min="0" step="0.5" inputmode="decimal"></div>
+        <div style="flex:0 0 auto"><button class="btn btn-ghost btn-small" type="submit">Limit speichern</button></div>
+      </form>
+      <p class="small muted">Schätzung nach Listenpreisen. Maßgeblich ist die Abrechnung in der Anthropic-Konsole. Ist das Limit erreicht, werden Diagnose und Fragen blockiert.</p>
+      <div class="msg small" id="limit-msg"></div>
+    </div>
     <h2>Datenschutz &amp; Backup</h2>
     <div class="card">
       <p id="vin-note" class="muted small"></p>
@@ -710,6 +720,7 @@ function renderDone(body, s, job) {
     row.append(el("div", { style: "flex:0 0 auto" }, el("button", { class: "btn btn-ghost", onclick: async () => { try { renderStatus(await api("/api/control/scan/new", {})); } catch (e) { toast(e.message); } }, text: "Neuer Scan" })));
   }
   card.append(row);
+  card.append(el("p", { class: "small muted", id: "estimate" })); loadEstimate(file);
   if (!s.api_key) card.append(el("p", { class: "msg sev-warning", text: "Für die KI-Diagnose ANTHROPIC_API_KEY in der .env eintragen und open-mechanic serve neu starten." }));
   if (diag && !job.running && job.error) card.append(el("p", { class: "msg err", text: job.error }));
   if (diag && !job.running && !job.error && job.severity) card.append(el("p", { class: "msg" }, "Fertig: ", el("span", { class: "badge sev-" + job.severity, text: SEV[job.severity] || job.severity }), " – Bericht öffnen für Details."));
@@ -874,8 +885,32 @@ $("#log-form").addEventListener("submit", async (e) => {
   } catch (err) { $("#log-msg").className = "msg err"; $("#log-msg").textContent = err.message; }
 });
 
+/* ---------- usage ---------- */
+const usd = (v) => "$" + v.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+async function loadUsage() {
+  try {
+    const u = await api("/api/control/usage"); const box = $("#usage-tiles"); box.textContent = "";
+    const tile = (label, value, tone = "") => el("div", { class: "tile " + tone }, el("div", { class: "v", text: value }), el("div", { class: "l", text: label }));
+    const over = u.remaining_usd !== null && u.remaining_usd <= 0;
+    box.append(tile(`Verbrauch ${u.month}`, usd(u.total_usd), over ? "bad" : ""), tile("Aufrufe", String(u.calls)),
+      tile("Limit", u.limit_usd !== null ? usd(u.limit_usd) : "keins"), tile("noch übrig", u.remaining_usd !== null ? usd(Math.max(u.remaining_usd, 0)) : "–", over ? "bad" : "good"));
+    for (const [kind, v] of Object.entries(u.by_kind)) box.append(tile(kind, usd(v)));
+    $("#limit-input").value = u.limit_usd !== null ? u.limit_usd : "";
+  } catch (e) { $("#usage-tiles").textContent = e.message; }
+}
+$("#limit-form").addEventListener("submit", async (e) => {
+  e.preventDefault(); const v = $("#limit-input").value;
+  try { await api("/api/control/usage/limit", { monthly_usd: v === "" ? null : Number(v) }); $("#limit-msg").className = "msg small ok"; $("#limit-msg").textContent = "Gespeichert."; loadUsage(); }
+  catch (err) { $("#limit-msg").className = "msg small err"; $("#limit-msg").textContent = err.message; }
+});
+async function loadEstimate(file) {
+  const box = $("#estimate"); if (!box) return;
+  try { const e = await api("/api/control/estimate?kind=diagnose" + (file ? "&file=" + encodeURIComponent(file) : "")); box.textContent = `Geschätzte Kosten dieser Diagnose: ${e.text} (${e.model})`; } catch (_) { box.textContent = ""; }
+}
+
 /* ---------- settings ---------- */
 async function loadSettings() {
+  loadUsage();
   const p = STATUS && STATUS.profile;
   if (p) { $("#p-year").value = p.year; $("#p-make").value = p.make; $("#p-model").value = p.model; $("#p-km").value = p.mileage ?? ""; }
   $("#vin-note").textContent = STATUS && STATUS.send_full_vin

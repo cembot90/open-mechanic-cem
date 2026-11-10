@@ -26,10 +26,12 @@ from rich.prompt import Prompt
 from rich.table import Table
 from rich.text import Text
 
+from open_mechanic import usage
 from open_mechanic.ai.scan_diagnose import (
     ScanDiagnosis,
     ScanDiagnosticEngine,
     ScanDiagnosticError,
+    format_scan_for_prompt,
 )
 from open_mechanic.compare import (
     compare_scans,
@@ -60,6 +62,7 @@ from open_mechanic.monitor_tests import is_near_limit, read_monitor_tests
 from open_mechanic.pid_packs import load_packs
 from open_mechanic.report_html import render_report
 from open_mechanic.sensors import Reading, discover_sensors, label_for, read_all
+from open_mechanic.settings import load_settings
 from open_mechanic.trends import (
     format_series_for_prompt,
     load_all_scans,
@@ -138,6 +141,10 @@ def add_scan_parsers(subparsers: Any, add_connection_args: Any) -> None:
     pid_test.add_argument("--formula", default=None, help="Formel testen, z. B. (A*256+B)/100")
 
     subparsers.add_parser("service", help="Wartungs-Erinnerungen anzeigen")
+    usage_cmd = subparsers.add_parser("usage", help="KI-Kosten: Monatsübersicht und Limit")
+    usage_cmd.add_argument(
+        "--limit", type=float, default=None, help="Monatslimit in USD (0 = kein Limit)"
+    )
     subparsers.add_parser(
         "dtc-history", help="Fehlercode-Verlauf: wann aufgetaucht, verschwunden, wiedergekommen"
     )
@@ -440,6 +447,9 @@ def diagnose_report(
     console: Console,
     engine: ScanDiagnosticEngine | None = None,
 ) -> int:
+    estimate_chars = len(format_scan_for_prompt(report, load_settings())) + 2500
+    low, high = usage.estimate_range(load_settings().model, estimate_chars, "diagnose")
+    console.print(f"[dim]Geschätzte Kosten dieser Diagnose: {usage.format_range(low, high)}[/dim]")
     trend = trend_for(report)
     if trend is not None:
         console.print("[dim]Vergleiche mit vorherigem Scan desselben Fahrzeugs.[/dim]")
@@ -1190,4 +1200,27 @@ def run_dtc_history(console: Console) -> int:
             else f"[green]weg seit {str(row['last_end'])[:10]}[/green]",
         )
     console.print(table)
+    return 0
+
+
+def run_usage(args: argparse.Namespace, console: Console) -> int:
+    limit = getattr(args, "limit", None)
+    if limit is not None:
+        usage.set_limit(limit if limit > 0 else None)
+        console.print(
+            "[green]Limit gespeichert.[/green]" if limit > 0 else "[green]Limit entfernt.[/green]"
+        )
+    data = usage.overview()
+    console.print(
+        f"[bold]KI-Kosten {data['month']}:[/bold] ${data['total_usd']:.2f} in {data['calls']} Aufrufen"
+    )
+    for kind, value in data["by_kind"].items():
+        console.print(f"  {kind}: ${value:.2f}")
+    if data["limit_usd"] is not None:
+        console.print(f"  Limit ${data['limit_usd']:.2f}, übrig ${data['remaining_usd']:.2f}")
+    else:
+        console.print("[dim]  Kein Monatslimit gesetzt (open-mechanic usage --limit 5)[/dim]")
+    console.print(
+        "[dim]Schätzung nach Listenpreisen - maßgeblich ist die Abrechnung in der Anthropic-Konsole.[/dim]"
+    )
     return 0

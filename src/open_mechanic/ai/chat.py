@@ -12,6 +12,7 @@ from typing import Any
 
 import anthropic
 
+from open_mechanic import usage
 from open_mechanic.ai.scan_diagnose import FALLBACK_BETA, format_scan_for_prompt
 from open_mechanic.fullscan import ScanReport
 from open_mechanic.settings import Settings, load_settings
@@ -94,6 +95,11 @@ class ChatEngine:
 
     def ask(self, context: str, messages: list[dict[str, Any]]) -> str:
         history = validate_messages(messages)
+        chars = len(context) + sum(len(m["content"]) for m in history) + 1500
+        try:
+            usage.guard("frage", self.settings.model, chars)
+        except usage.UsageLimitError as exc:
+            raise ChatError(str(exc), 429) from exc
         try:
             response = self._client.beta.messages.create(
                 model=self.settings.model,
@@ -121,6 +127,7 @@ class ChatEngine:
             ) from exc
         except anthropic.APIStatusError as exc:
             raise ChatError(f"Claude API Fehler ({exc.status_code})") from exc
+        usage.record_usage("frage", self.settings.model, getattr(response, "usage", None))
         if response.stop_reason == "refusal":
             raise ChatError("Claude hat diese Frage abgelehnt.")
         text = "".join(

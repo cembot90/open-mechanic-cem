@@ -77,6 +77,12 @@ class _StopPhase(KeyboardInterrupt):
     """Raised from the sweep callback to end a phase early (run_phase keeps the data)."""
 
 
+def _month_usd() -> float:
+    from open_mechanic.usage import month_total
+
+    return month_total()
+
+
 def _maintenance_due() -> int:
     from open_mechanic.maintenance import maintenance_overview
 
@@ -196,6 +202,7 @@ class ControlSession:
             "send_full_vin": load_settings().send_full_vin,
             "maintenance_due": _maintenance_due(),
             "vehicle_id": active_vehicle_id(),
+            "month_usd": _month_usd(),
             "drive": self.drive_status(),
             "last_trip": self.last_trip,
             "phases": [
@@ -500,6 +507,10 @@ class MaintenanceRequest(BaseModel):
     intervals: list[IntervalModel] = Field(max_length=50)
 
 
+class LimitRequest(BaseModel):
+    monthly_usd: float | None = Field(default=None, ge=0, le=100000)
+
+
 class VehicleNameRequest(BaseModel):
     name: str = Field(min_length=1, max_length=60)
 
@@ -610,6 +621,41 @@ def build_router(session: ControlSession) -> APIRouter:
                 detail="Kein API-Schlüssel: ANTHROPIC_API_KEY in der .env eintragen",
             ) from exc
         return {"answer": answer, "file": path.name if path else None}
+
+    @router.get("/usage")
+    def usage_overview() -> dict[str, Any]:
+        from open_mechanic import usage
+
+        return usage.overview()
+
+    @router.post("/usage/limit")
+    def usage_limit(request: LimitRequest) -> dict[str, Any]:
+        from open_mechanic import usage
+
+        usage.set_limit(request.monthly_usd if request.monthly_usd else None)
+        return usage.overview()
+
+    @router.get("/estimate")
+    def estimate(kind: str = "diagnose", file: str | None = None) -> dict[str, Any]:
+        from open_mechanic import usage
+        from open_mechanic.ai.scan_diagnose import build_system_prompt, format_scan_for_prompt
+        from open_mechanic.api.web import _scan_path
+        from open_mechanic.fullscan import latest_scan, load_scan
+
+        settings = load_settings()
+        path = _scan_path(file) if file else latest_scan()
+        if path is None:
+            raise HTTPException(status_code=404, detail="Noch kein Scan vorhanden")
+        chars = len(format_scan_for_prompt(load_scan(path), settings)) + len(
+            build_system_prompt(settings)
+        )
+        low, high = usage.estimate_range(settings.model, chars, kind)
+        return {
+            "low": low,
+            "high": high,
+            "text": usage.format_range(low, high),
+            "model": settings.model,
+        }
 
     @router.get("/dtc-history")
     def dtc_history() -> list[dict[str, Any]]:

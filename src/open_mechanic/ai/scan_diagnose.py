@@ -18,6 +18,7 @@ from typing import Any
 
 import anthropic
 
+from open_mechanic import usage
 from open_mechanic.battery import format_battery_for_prompt
 from open_mechanic.battery import load_history as load_battery_history
 from open_mechanic.dtc_history import format_history_for_prompt, summarize
@@ -327,11 +328,16 @@ class ScanDiagnosticEngine:
 
     def diagnose(self, report: ScanReport, trend: str | None = None) -> ScanDiagnosis:
         user_message = format_scan_for_prompt(report, self.settings, trend)
+        system_prompt = build_system_prompt(self.settings)
+        try:
+            usage.guard("diagnose", self.settings.model, len(user_message) + len(system_prompt))
+        except usage.UsageLimitError as exc:
+            raise ScanDiagnosticError(str(exc)) from exc
         try:
             response = self._client.beta.messages.create(
                 model=self.settings.model,
                 max_tokens=16000,
-                system=build_system_prompt(self.settings),
+                system=system_prompt,
                 messages=[{"role": "user", "content": user_message}],
                 output_config={
                     "effort": self.settings.effort,
@@ -353,6 +359,7 @@ class ScanDiagnosticEngine:
         except anthropic.APIStatusError as exc:
             raise ScanDiagnosticError(f"Claude API Fehler ({exc.status_code}): {exc}") from exc
 
+        usage.record_usage("diagnose", self.settings.model, getattr(response, "usage", None))
         if response.stop_reason == "refusal":
             raise ScanDiagnosticError("Claude hat die Anfrage abgelehnt.")
         if response.stop_reason == "max_tokens":
