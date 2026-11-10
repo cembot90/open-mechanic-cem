@@ -204,6 +204,7 @@ footer { color: var(--muted); font-size: 12px; padding: 20px 0 40px; border-top:
       <span class="pill" id="sensor-pill" hidden></span>
       <span class="pill" id="api-pill"></span>
       <span class="pill" id="maint-pill" hidden style="cursor:pointer"></span>
+      <span class="pill" id="regen-pill" hidden style="cursor:pointer"></span>
     </div>
     <div class="hero-row">
       <label class="sr" for="vehicle-select">Fahrzeug</label>
@@ -502,6 +503,8 @@ function renderStatus(s) {
   const mp = $("#maint-pill"); mp.hidden = !s.maintenance_due;
   mp.textContent = `🔧 ${s.maintenance_due} Wartung${s.maintenance_due === 1 ? "" : "en"} fällig`;
   mp.onclick = () => show("logbook");
+  const rp = $("#regen-pill"), fc = s.regen_forecast; rp.hidden = !(fc && fc.level === "soon" && !(s.drive && s.drive.regen && s.drive.regen.active));
+  if (!rp.hidden) { rp.textContent = fc.km_left <= 0 ? "🔥 Regeneration steht an" : `🔥 Regeneration in ~${fmt(fc.km_left)} km`; rp.title = fc.text; rp.onclick = () => show("dpf"); }
   $("#api-pill").textContent = s.api_key ? `Claude bereit · ${s.model}` : "Claude: API-Schlüssel fehlt";
   $("#conn-msg").textContent = s.message || "";
   $("#conn-msg").className = "msg " + (s.state === "error" ? "err" : "muted");
@@ -542,11 +545,13 @@ async function loadDpf() {
       tile("Ø Abstand", st.avg_km_between ? fmt(st.avg_km_between) + " km" : "–", st.avg_km_between && st.avg_km_between < 200 ? "warn" : ""),
       tile("seit der letzten", st.km_since_last !== null ? fmt(st.km_since_last) + " km" : "–"),
       tile("Kurzstrecken", st.short_trip_share !== null ? st.short_trip_share + " %" : "–", st.short_trip_share > 50 ? "warn" : ""),
+      tile("nächste Regeneration", st.forecast.km_left !== null ? (st.forecast.km_left <= 0 ? "jetzt" : "~" + fmt(st.forecast.km_left) + " km") : "–", st.forecast.level === "soon" ? "warn" : ""),
       tile("Fahrten", `${fmt(st.trips)} · ${fmt(st.total_km)} km`),
       tile("Ø Verbrauch", st.avg_l_per_100 !== null ? fmt(st.avg_l_per_100, 1) + " l/100" : "–"),
       tile("Fahrstil", st.style_score !== null ? st.style_score + "/100" : "–", st.style_score !== null && st.style_score < 60 ? "warn" : st.style_score >= 80 ? "good" : ""),
       tile("DPF-Schonung", st.dpf_score !== null ? st.dpf_score + "/100" : "–", st.dpf_score !== null && st.dpf_score < 50 ? "bad" : st.dpf_score >= 75 ? "good" : "warn"));
     const adv = $("#dpf-advice"); adv.textContent = "";
+    adv.append(el("li", { text: st.forecast.text + (st.forecast.confidence ? ` (Methode: ${st.forecast.method === "beladung" ? "Beladungsverlauf" : "bisheriger Abstand"}, Sicherheit: ${st.forecast.confidence})` : "") }));
     for (const a of d.advice) adv.append(el("li", { text: a }));
     $("#dpf-hint").textContent = st.trips ? (st.aborted ? "Abgebrochene Regenerationen entstehen meist durch Kurzstrecken. Gelegentlich 20–30 min Landstraße/Autobahn hilft dem Filter." : "") : "Noch keine Fahrten – im Cockpit „Fahrt starten“ drücken, bevor du losfährst.";
     const table = (head, rows) => rows.length ? el("div", { class: "card scroll" }, el("table", {}, el("tr", {}, head.map((h) => el("th", { text: h }))), rows)) : el("div", { class: "empty", text: "Noch keine Einträge." });

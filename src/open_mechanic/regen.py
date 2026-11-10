@@ -353,6 +353,7 @@ def regen_stats(current_km: float | None = None) -> dict[str, Any]:
         sum(1 for r in regens if not r.get("completed")) / len(regens) if regens else 0.0
     )
     return {
+        "forecast": predict_next_regen(regens, trips, now_km),
         "avg_l_per_100": round(fuel_total / fuel_km * 100, 1) if fuel_km else None,
         "style_score": round(sum(scores) / len(scores)) if scores else None,
         "dpf_score": max(0, round(100 - 0.7 * short_share - 30 * aborted_share))
@@ -385,6 +386,11 @@ def format_regen_for_prompt(stats: dict[str, Any]) -> str | None:
         lines.append(f"  Ø Abstand zwischen Regenerationen: {stats['avg_km_between']} km")
     if stats["km_since_last"] is not None:
         lines.append(f"  Seit der letzten Regeneration: {stats['km_since_last']} km")
+    forecast = stats.get("forecast")
+    if forecast and forecast["km_left"] is not None:
+        lines.append(
+            f"  Vorhersage nächste Regeneration: ca. {forecast['km_left']} km ({forecast['method']}, Sicherheit {forecast['confidence']})"
+        )
     if stats["avg_l_per_100"] is not None:
         lines.append(f"  Ø Verbrauch laut Fahrt-Logger: {stats['avg_l_per_100']} l/100 km")
     if stats["style_score"] is not None:
@@ -421,3 +427,97 @@ def driving_advice(stats: dict[str, Any]) -> list[str]:
             "Kraftstoff und schont Bremsen und Reifen."
         )
     return advice or ["Fahrprofil unauffällig - weiter so."]
+
+
+# --- forecast -------------------------------------------------------------------------------
+SOON_KM = 150.0
+DEFAULT_THRESHOLD = 100.0
+
+
+def _median(values: list[float]) -> float:
+    ordered = sorted(values)
+    middle = len(ordered) // 2
+    return ordered[middle] if len(ordered) % 2 else (ordered[middle - 1] + ordered[middle]) / 2
+
+
+def predict_next_regen(
+    regens: list[dict[str, Any]],
+    trips: list[dict[str, Any]],
+    now_km: float | None,
+    current_trigger: float | None = None,
+) -> dict[str, Any]:
+    """Estimate how many km are left until the next DPF regeneration.
+
+    Preferred method: the ECU's "regeneration trigger" value (0x8B, a load-like 0-100 %)
+    rises while driving without regeneration; its growth per km, extrapolated to the value
+    at which earlier regenerations started, gives the remaining distance. Fallback: the
+    average distance between past regenerations. Both are rough estimates.
+    """
+    starts = [
+        float(r["trigger_start"]) for r in regens if isinstance(r.get("trigger_start"), int | float)
+    ]
+    threshold = _median(starts) if starts else DEFAULT_THRESHOLD
+    loading = [
+        t
+        for t in trips
+        if isinstance(t.get("trigger_start"), int | float)
+        and isinstance(t.get("trigger_end"), int | float)
+        and not t.get("regens")
+        and float(t.get("distance_km") or 0) >= 1
+        and t["trigger_end"] >= t["trigger_start"]
+    ]
+    km_sum = sum(float(t["distance_km"]) for t in loading)
+    rise = sum(float(t["trigger_end"]) - float(t["trigger_start"]) for t in loading)
+    trigger_now = current_trigger
+    if trigger_now is None:
+        for trip in reversed(trips):
+            if isinstance(trip.get("trigger_end"), int | float):
+                trigger_now = float(trip["trigger_end"])
+                break
+
+    result: dict[str, Any] = {
+        "method": None,
+        "km_left": None,
+        "confidence": None,
+        "threshold": round(threshold),
+        "current": trigger_now,
+        "level": "unknown",
+        "text": "Noch zu wenig Daten für eine Vorhersage - der Fahrt-Logger lernt mit jeder Fahrt dazu.",
+    }
+    if trigger_now is not None and km_sum >= 20 and rise > 0:
+        rate = rise / km_sum
+        result["method"] = "beladung"
+        result["km_left"] = round((threshold - trigger_now) / rate)
+        result["confidence"] = (
+            "hoch"
+            if len(loading) >= 5 and km_sum >= 100
+            else "mittel"
+            if len(loading) >= 3
+            else "niedrig"
+        )
+    else:
+        starts_km = [
+            float(r["start_km"]) for r in regens if isinstance(r.get("start_km"), int | float)
+        ]
+        gaps = [b - a for a, b in zip(starts_km, starts_km[1:], strict=False) if b > a]
+        last_km = regens[-1].get("end_km") if regens else None
+        if gaps and now_km is not None and isinstance(last_km, int | float):
+            result["method"] = "abstand"
+            result["km_left"] = round(sum(gaps) / len(gaps) - (now_km - float(last_km)))
+            result["confidence"] = "niedrig"
+    km_left = result["km_left"]
+    if km_left is None:
+        return result
+    tip = "Plane eine längere Fahrt ein (mindestens 20-30 Minuten, gleichmäßig über 60 km/h)."
+    if km_left <= 0:
+        result |= {
+            "level": "soon",
+            "text": f"Regeneration dürfte jederzeit starten. {tip} Motor dann nicht abstellen.",
+        }
+    elif km_left <= SOON_KM:
+        result |= {"level": "soon", "text": f"Nächste Regeneration in etwa {km_left} km. {tip}"}
+    else:
+        result |= {"level": "ok", "text": f"Nächste Regeneration in etwa {km_left} km."}
+    if result["confidence"] == "niedrig":
+        result["text"] += " (grobe Schätzung)"
+    return result

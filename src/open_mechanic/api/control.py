@@ -118,6 +118,7 @@ class ControlSession:
         self.drive_interval = drive_interval
         self.drive: dict[str, Any] | None = None
         self.last_trip: dict[str, Any] | None = None
+        self._forecast_cache: tuple[Any, dict[str, Any]] | None = None
         self.job: dict[str, Any] = {"kind": None, "running": False}
 
     # --- helpers ------------------------------------------------------------------------
@@ -204,6 +205,7 @@ class ControlSession:
             "vehicle_id": active_vehicle_id(),
             "month_usd": _month_usd(),
             "drive": self.drive_status(),
+            "regen_forecast": self.forecast(),
             "last_trip": self.last_trip,
             "phases": [
                 {
@@ -399,6 +401,29 @@ class ControlSession:
         save_trip(summary, drive["detector"].events)
         self.last_trip = summary
         return summary
+
+    def forecast(self) -> dict[str, Any]:
+        """Regeneration forecast, recomputed only when the stored trips/regens changed."""
+        from open_mechanic.maintenance import current_mileage
+        from open_mechanic.regen import (
+            REGENS_PATH,
+            TRIPS_PATH,
+            load_regens,
+            load_trips,
+            predict_next_regen,
+        )
+
+        def stamp(path: Any) -> float:
+            return path.stat().st_mtime if path.exists() else 0.0
+
+        trigger = None
+        if self.drive is not None:
+            trigger = self.drive["detector"].last_trigger
+        key = (stamp(TRIPS_PATH), stamp(REGENS_PATH), trigger)
+        if self._forecast_cache is None or self._forecast_cache[0] != key:
+            value = predict_next_regen(load_regens(), load_trips(), current_mileage()[0], trigger)
+            self._forecast_cache = (key, value)
+        return self._forecast_cache[1]
 
     def drive_status(self) -> dict[str, Any] | None:
         if self.drive is None:
